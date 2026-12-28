@@ -1,0 +1,1834 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0d141e" />
+<title>서우진이 봐주는 사주 리포트</title>
+<meta name="description" content="서우진(@woojin.seo_)이 봐주는 사주 리포트 — 대화형 입력 웹 퍼널" />
+<!--
+  서우진 사주 대화형 웹 퍼널 · v1.2 (단일 파일 / 1단계 입금 확인 + Google Sheets 주문 자동 저장)
+  - 폰트·스크립트·이미지 전부 로컬(시스템 폰트 + 인라인 SVG/CSS). 외부 요청은 주문 접수 POST(구글 Apps Script)와 카카오페이 송금 링크 클릭 시에만 발생
+  - 주문 접수: PAYMENT_CONFIG.orderEndpoint(Apps Script Web App /exec URL)로 text/plain JSON POST → 구글 시트 '서우진_사주_주문관리' 1줄 저장 + 알림 메일
+  - endpoint가 비어 있거나 전송 실패/타임아웃(12s)이면 조용히 넘어가지 않고 경고 배지 + 원클릭 '신청 내용 복사' 폴백을 띄움
+  - ?demo=1 : 실제 계좌·카카오페이 링크 숨김 + [데모 모드] 배지 + 외부 전송 안 함
+  - 1단계 결제: 카카오페이 송금(받는 분 이상윤) 또는 계좌이체(NH농협은행 3022004278771 · 예금주 이상윤(캐스터))
+    → 입금자명/주문번호(SJ-XXXX)로 입금 확인 후 평일 18시 이후 순차 발송 (최대 24시간 이내)
+  - 구조: [1] CONFIG → [2] DATA(일간 사전) → [3] ANALYZE(입력→분석JSON, 순수함수)
+          → [4] STATE → [5] RENDER → [6] EVENTS
+  - 3단계 확장 지점: PAYMENT_CONFIG.stage / buildReportPayload(analysis) → PG 웹훅 → PDF 생성 → 발송
+  - 가격: 정가 29,900원 → 기간제 프로모션가 9,900원 (20,000원 · 약 67% 할인, 30분 타이머 만료 시 정가 복귀)
+-->
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0d141e; --bg-deep:#080c12; --card:#17212f; --card-2:#1c2838;
+  --line:#2a3646; --line-2:#222d3b;
+  --ivory:#f4efe3; --ivory-2:#d8d2c3; --muted:#8e99a7; --dim:#6f7b8a;
+  --gold:#caa35f; --gold-2:#e2c48b; --gold-deep:#9c7a46; --gold-line:rgba(202,163,95,.38);
+  --ice:#82a9c4; --red:#d08a79; --ok:#7bbf9a;
+  --serif:'Noto Serif KR','Noto Serif CJK KR','Nanum Myeongjo','Batang',serif;
+  --sans:'Pretendard','Apple SD Gothic Neo','Noto Sans KR','Noto Sans CJK KR','Malgun Gothic',sans-serif;
+  --r:18px;
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+html,body{margin:0; padding:0;}
+html{background:var(--bg-deep);}
+body{font-family:var(--sans); font-size:15px; line-height:1.62; color:var(--ivory); letter-spacing:-.012em; background:var(--bg-deep); overflow-x:hidden; word-break:keep-all; overflow-wrap:anywhere; -webkit-font-smoothing:antialiased;}
+button,input,select,textarea{font:inherit; color:inherit; letter-spacing:inherit;}
+button{cursor:pointer;}
+.serif{font-family:var(--serif); font-weight:400;}
+.app{position:relative; width:100%; max-width:430px; margin:0 auto; min-height:100vh; min-height:100dvh;
+  background:radial-gradient(120% 55% at 50% 0%, #162233 0%, var(--bg) 52%, #0b1119 100%);
+  box-shadow:0 0 80px rgba(0,0,0,.55); overflow-x:hidden;}
+.screen{display:none; min-height:100vh; min-height:100dvh; padding:0 20px 36px;}
+.screen.active{display:block;}
+
+/* ─────────── 버튼 ─────────── */
+.btn{display:inline-flex; align-items:center; justify-content:center; gap:6px; border:1px solid transparent; border-radius:14px; padding:13px 18px; font-weight:600; font-size:15px; line-height:1.3; transition:transform .12s ease, opacity .15s ease; text-align:center;}
+.btn:active{transform:scale(.985);}
+.btn-primary{background:linear-gradient(135deg,#e0c186 0%, #c39a55 55%, #a27c45 100%); color:#161b24; box-shadow:0 10px 24px rgba(156,122,70,.28);}
+.btn-ghost{background:rgba(255,255,255,.02); border-color:var(--line); color:var(--ivory-2);}
+.btn-xl{width:100%; padding:17px 18px; font-size:16.5px; border-radius:16px;}
+.btn-lg{width:100%; padding:15px 16px;}
+.btn-row{display:flex; gap:8px;}
+.btn-row .btn{flex:1;}
+.btn-row .btn-ghost{flex:0 0 32%;}
+
+/* ─────────── 인장(도장) 모티프 ─────────── */
+.seal-wrap{position:relative; width:206px; height:206px; margin:4px auto 22px; display:grid; place-items:center;}
+.seal-wrap::before{content:""; position:absolute; inset:0; border-radius:50%; border:1px solid rgba(202,163,95,.16);}
+.seal-wrap::after{content:""; position:absolute; inset:24px; border-radius:50%; border:1px solid rgba(202,163,95,.3);}
+.seal-dot{position:absolute; top:2px; left:50%; width:6px; height:6px; margin-left:-3px; border-radius:50%; background:var(--gold);}
+.seal{position:relative; z-index:1; display:grid; place-items:center; border-radius:50%; width:116px; height:116px; border:1px solid var(--gold);
+  background:radial-gradient(circle at 50% 35%, #1f2d3f, #121b28 72%); box-shadow:0 0 0 10px rgba(13,20,30,.6), 0 18px 40px rgba(0,0,0,.35);
+  font-family:var(--serif); font-size:56px; line-height:1; color:var(--ivory); padding-bottom:6px;}
+.seal-md{width:84px; height:84px; font-size:40px; padding-bottom:4px;}
+.seal-sm{width:64px; height:64px; font-size:30px; padding-bottom:3px;}
+.seal-xs{width:52px; height:52px; font-size:24px; padding-bottom:2px; margin:0 auto 12px;}
+
+/* ─────────── 랜딩 ─────────── */
+.topline{display:flex; justify-content:space-between; align-items:center; padding:22px 0 12px; border-bottom:1px solid var(--line-2); font-size:11px; letter-spacing:.18em; color:var(--muted);}
+.topline span:last-child{letter-spacing:.05em; color:var(--gold);}
+.hero{padding:26px 0 4px; text-align:center;}
+.eyebrow{margin:0 0 10px; font-size:12px; letter-spacing:.14em; color:var(--ice);}
+.hero .title{margin:0; font-family:var(--serif); font-weight:400; font-size:31px; line-height:1.34; letter-spacing:-.02em; color:var(--ivory);}
+.hero .quote{margin:16px 0 0; font-family:var(--serif); font-size:18px; line-height:1.6; color:var(--gold-2);}
+.hero .lead{margin:14px 0 24px; font-size:14px; color:var(--ivory-2); line-height:1.7;}
+.micro{margin:12px 0 0; font-size:12px; color:var(--muted);}
+.sample{margin:26px 0 0; border:1px solid var(--line-2); border-radius:var(--r); background:linear-gradient(180deg,#141e2c,#101823); overflow:hidden;}
+.sample summary{list-style:none; cursor:pointer; padding:15px 16px; display:block;}
+.sample summary::-webkit-details-marker{display:none;}
+.sum-t{display:flex; justify-content:space-between; align-items:center; font-size:14px; font-weight:600; color:var(--ivory);}
+.sum-ic{font-style:normal; font-size:18px; color:var(--gold); transition:transform .2s ease; line-height:1;}
+.sample[open] .sum-ic{transform:rotate(45deg);}
+.sum-s{display:block; margin-top:3px; font-size:12px; color:var(--muted); font-weight:400;}
+.sample-body{padding:14px 16px 16px; border-top:1px solid var(--line-2);}
+.sample-cover{display:flex; gap:12px; align-items:center;}
+.sample-cover b{display:block; font-family:var(--serif); font-size:19px; font-weight:400; color:var(--ivory); line-height:1.3;}
+.sample-cover small{display:block; font-size:11px; color:var(--muted); letter-spacing:.03em;}
+.sample-cover p{margin:6px 0 0; font-family:var(--serif); font-size:13px; line-height:1.55; color:var(--gold-2);}
+.sample-lines{list-style:none; margin:14px 0 0; padding:12px 0 0; border-top:1px dashed var(--line); display:flex; flex-direction:column; gap:11px;}
+.sample-lines li{display:flex; gap:10px;}
+.sample-lines li > span{flex:0 0 auto; font-family:var(--serif); font-size:12px; color:var(--gold); padding-top:2px;}
+.sample-lines b{display:block; font-size:12px; font-weight:600; color:var(--ivory); letter-spacing:.02em;}
+.sample-lines p{margin:2px 0 0; font-size:13px; line-height:1.55; color:var(--ivory-2);}
+.sample-note{margin:13px 0 0; padding-top:11px; border-top:1px dashed var(--line); font-size:11.5px; line-height:1.6; color:var(--muted);}
+.sample-note b{color:var(--gold-2); font-weight:500;}
+.linklike{display:block; width:100%; margin:14px 0 0; padding:13px 10px; background:none; border:1px dashed var(--gold-line); border-radius:14px; color:var(--gold-2); font-size:13.5px; text-align:center;}
+.footnote{margin:26px 0 0; text-align:center; font-size:11px; color:var(--dim); letter-spacing:.04em;}
+
+/* ─────────── 대화형 입력 퍼널 ─────────── */
+#screen-funnel.active{display:flex; flex-direction:column; height:100vh; height:100dvh; padding:0;}
+.funnel-head{display:flex; align-items:center; gap:10px; padding:12px 14px 10px; border-bottom:1px solid var(--line-2); background:rgba(13,20,30,.92);}
+.icon-btn{flex:0 0 auto; width:34px; height:34px; border-radius:50%; border:1px solid var(--line); background:var(--card); color:var(--ivory-2); font-size:20px; line-height:1; display:grid; place-items:center; padding:0;}
+.progress{flex:1; height:4px; border-radius:99px; background:#1d2938; overflow:hidden;}
+.progress-fill{height:100%; width:0; border-radius:99px; background:linear-gradient(90deg,#8c6b3d,var(--gold-2)); transition:width .35s ease;}
+.step-count{flex:0 0 auto; font-size:12px; color:var(--muted); letter-spacing:.04em; min-width:40px; text-align:right; font-variant-numeric:tabular-nums;}
+.chat{flex:1; min-height:0; overflow-y:auto; padding:18px 18px 10px; display:flex; flex-direction:column; gap:12px; scroll-behavior:smooth; overscroll-behavior:contain;}
+.msg{display:flex; align-items:flex-start; gap:8px; max-width:100%;}
+.msg-woo{justify-content:flex-start;}
+.msg-me{justify-content:flex-end;}
+.avatar{flex:0 0 auto; width:30px; height:30px; border-radius:50%; border:1px solid var(--gold-line); background:#141e2c; display:grid; place-items:center; font-family:var(--serif); font-size:15px; color:var(--gold-2); margin-top:2px;}
+.bubble{max-width:calc(100% - 40px); background:var(--card); border:1px solid var(--line-2); border-radius:4px 16px 16px 16px; padding:11px 14px 12px;}
+.b-name{font-size:11px; color:var(--gold); letter-spacing:.06em; margin-bottom:2px;}
+.b-text{font-family:var(--serif); font-size:16.5px; line-height:1.5; color:var(--ivory);}
+.b-sub{margin-top:4px; font-size:12.5px; color:var(--muted); line-height:1.5;}
+.me-bubble{background:rgba(202,163,95,.14); border:1px solid var(--gold-line); border-radius:16px 4px 16px 16px; padding:9px 14px; font-size:14px; color:var(--gold-2); max-width:78%; text-align:right; overflow-wrap:anywhere;}
+.msg.new{animation:pop .28s ease both;}
+@keyframes pop{from{opacity:0; transform:translateY(8px);} to{opacity:1; transform:none;}}
+.dock{flex:0 0 auto; padding:10px 16px calc(14px + env(safe-area-inset-bottom)); border-top:1px solid var(--line-2); background:linear-gradient(180deg, rgba(16,24,36,.97), #0e151f);}
+.dock-pad{display:flex; flex-direction:column; gap:9px;}
+.field-row{display:flex; gap:8px;}
+.input{width:100%; min-width:0; background:var(--card-2); border:1px solid var(--line); border-radius:13px; padding:13px 14px; font-size:16px; color:var(--ivory); outline:none;}
+.input::placeholder{color:#66727f;}
+.input:focus{border-color:var(--gold); box-shadow:0 0 0 3px rgba(202,163,95,.14);}
+.textarea{resize:none; line-height:1.5; font-size:15px;}
+.field-note{margin:0; font-size:11.5px; color:var(--dim); line-height:1.5;}
+.field-err{margin:0; font-size:12.5px; color:var(--red);}
+.chip-grid{display:flex; flex-wrap:wrap; gap:8px;}
+.chip{flex:1 1 auto; min-width:calc(33.333% - 6px); padding:12px 10px; border-radius:13px; border:1px solid var(--line); background:var(--card); color:var(--ivory-2); font-size:14.5px; text-align:center; transition:border-color .15s ease, background .15s ease;}
+.chip.selected{border-color:var(--gold); background:rgba(202,163,95,.16); color:var(--gold-2); font-weight:600;}
+.tri-row{display:grid; grid-template-columns:1.25fr 1fr 1fr; gap:8px;}
+.tri-row.two{grid-template-columns:1fr 1fr;}
+.select{width:100%; min-width:0; background-color:var(--card-2); border:1px solid var(--line); border-radius:13px; padding:13px 8px; font-size:15px; color:var(--ivory); outline:none; text-align:center; text-align-last:center;}
+.select:focus{border-color:var(--gold);}
+.toggle-row{display:flex; align-items:center; justify-content:space-between; gap:10px; width:100%; padding:11px 13px; border-radius:13px; border:1px solid var(--line); background:var(--card); text-align:left;}
+.tg-text strong{display:block; font-size:14px; color:var(--ivory); font-weight:600;}
+.tg-text small{display:block; font-size:11.5px; color:var(--muted); line-height:1.45; margin-top:1px;}
+.switch{position:relative; flex:0 0 auto; width:42px; height:24px; border-radius:99px; background:#263342; transition:background .2s;}
+.switch::after{content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#8e99a7; transition:transform .2s, background .2s;}
+.toggle-row[aria-checked="true"]{border-color:var(--gold);}
+.toggle-row[aria-checked="true"] .switch{background:rgba(202,163,95,.4);}
+.toggle-row[aria-checked="true"] .switch::after{transform:translateX(18px); background:var(--gold-2);}
+.toggle-row[aria-checked="true"] .tg-text small{color:var(--gold-2);}
+.order-card{margin:2px 0 4px 38px; border:1px solid var(--gold-line); border-radius:16px; background:linear-gradient(160deg,#1b2536,#131c29); padding:14px 15px 12px;}
+.order-k{font-size:11px; letter-spacing:.12em; color:var(--gold);}
+.order-v{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-top:2px;}
+.order-v strong{font-family:var(--serif); font-size:27px; letter-spacing:.04em; color:var(--ivory); font-weight:400;}
+.btn-mini{flex:0 0 auto; border:1px solid var(--gold-line); background:rgba(202,163,95,.12); color:var(--gold-2); border-radius:9px; padding:6px 11px; font-size:12px; font-weight:600;}
+.order-list{list-style:none; margin:10px 0 0; padding:10px 0 0; border-top:1px dashed var(--line); display:flex; flex-direction:column; gap:5px;}
+.order-list li{display:flex; justify-content:space-between; gap:12px; font-size:12.5px;}
+.order-list li span{color:var(--muted); flex:0 0 auto;}
+.order-list li b{font-weight:500; color:var(--ivory-2); text-align:right; overflow-wrap:anywhere;}
+
+/* ─────────── 불편 경고 화면 ─────────── */
+#screen-warning .warn-wrap{min-height:calc(100vh - 36px); min-height:calc(100dvh - 36px); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:30px 4px;}
+.warn-title{font-family:var(--serif); font-weight:400; font-size:27px; line-height:1.42; margin:14px 0 18px; color:var(--ivory);}
+.warn-body{margin:0; font-size:15px; line-height:1.75; color:var(--ivory-2); max-width:310px;}
+.warn-q{margin:18px 0 28px; font-family:var(--serif); font-size:19px; color:var(--gold-2);}
+.warn-wrap .btn{width:100%;}
+.warn-wrap .btn-ghost{margin-top:8px; padding:12px; font-size:14px;}
+
+/* ─────────── 티저 + 블러 페이월 ─────────── */
+#screen-teaser{padding:0;}
+.timerbar{position:sticky; top:0; z-index:25; display:flex; align-items:center; gap:8px; padding:9px 12px 9px 14px; background:linear-gradient(90deg,#2b2113 0%, #1c2331 60%, #17202e 100%); border-bottom:1px solid var(--gold-line); font-size:12px;}
+.tb-left{display:flex; flex-direction:column; line-height:1.25; flex:0 0 auto;}
+.tb-clock{font-size:13px; color:var(--gold-2); font-variant-numeric:tabular-nums; white-space:nowrap;}
+.tb-clock b{font-weight:700;}
+.tb-note{font-size:10px; color:var(--muted); letter-spacing:.04em;}
+.tb-mid{flex:1; text-align:center; color:var(--ivory-2); white-space:nowrap; font-size:11.5px;}
+.tb-mid s{color:var(--dim);}
+.tb-mid b{color:var(--gold-2); font-size:13px;}
+.tb-close{flex:0 0 auto; width:28px; height:28px; border-radius:50%; border:1px solid var(--line); background:rgba(255,255,255,.04); color:var(--ivory-2); font-size:17px; line-height:1; display:grid; place-items:center; padding:0 0 2px;}
+.report{padding:18px 20px 176px;}
+.report-kicker{display:flex; justify-content:space-between; align-items:center; font-size:11px; letter-spacing:.14em; color:var(--muted); padding-bottom:10px; border-bottom:1px solid var(--line-2);}
+.report-kicker span:last-child{color:var(--gold); letter-spacing:.06em;}
+.report-name{margin:14px 0 4px; font-family:var(--serif); font-weight:400; font-size:27px; line-height:1.35; color:var(--ivory);}
+.report-meta{margin:0; font-size:12.5px; color:var(--muted); line-height:1.6;}
+.report-badge{display:inline-block; margin-top:9px; font-size:11px; padding:3px 9px; border-radius:99px; border:1px solid var(--gold-line); color:var(--gold-2); background:rgba(202,163,95,.1);}
+.card{margin-top:14px; border-radius:var(--r); border:1px solid var(--line-2); background:linear-gradient(170deg, #18222f 0%, #131c28 100%); padding:18px 16px;}
+.daymaster{text-align:center; padding-top:22px;}
+.daymaster .seal{margin:0 auto;}
+.dm-label{margin:12px 0 0; font-size:12px; letter-spacing:.1em; color:var(--ice);}
+.dm-headline{margin:8px 0 14px; font-family:var(--serif); font-size:19px; line-height:1.5; color:var(--ivory);}
+.kw-row{display:flex; justify-content:center; flex-wrap:wrap; gap:7px;}
+.kw{font-size:12.5px; padding:6px 12px; border-radius:99px; border:1px solid var(--gold-line); background:rgba(202,163,95,.1); color:var(--gold-2);}
+.card-tag{font-size:11px; letter-spacing:.12em; color:var(--gold); margin-bottom:8px;}
+.free-text{margin:0; font-size:14.5px; line-height:1.8; color:var(--ivory-2);}
+.lock-section{margin-top:22px;}
+.lock-title{display:flex; align-items:center; gap:8px; font-family:var(--serif); font-size:19px; color:var(--ivory);}
+.lock-sub{margin:4px 0 12px; font-size:12.5px; color:var(--muted);}
+.lock-list{display:flex; flex-direction:column; gap:9px;}
+.lock-card{position:relative; display:block; width:100%; text-align:left; border:1px solid var(--line-2); border-radius:16px; background:linear-gradient(160deg,#1b2637,#131c28); padding:13px 14px 12px; overflow:hidden;}
+.lock-top{display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; gap:8px;}
+.lock-tag{font-size:11px; letter-spacing:.06em; color:var(--gold);}
+.lock-badge{flex:0 0 auto; font-size:10.5px; padding:2px 8px; border-radius:99px; background:rgba(0,0,0,.35); border:1px solid var(--line); color:var(--ivory-2);}
+.lock-lines{padding:2px 2px;}
+.blurred{filter:blur(5.5px); -webkit-filter:blur(5.5px); opacity:.78; user-select:none; -webkit-user-select:none; pointer-events:none;}
+.lock-line{font-family:var(--serif); font-size:16px; line-height:1.5; color:var(--ivory);}
+.lock-detail{margin-top:4px; font-size:13px; line-height:1.55; color:var(--ivory-2);}
+.lock-hint{margin-top:7px; font-size:11px; color:var(--dim);}
+.toc ul{list-style:none; margin:0; padding:0;}
+.toc li{display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid var(--line-2);}
+.toc li:first-child{border-top:0; padding-top:2px;}
+.toc-no{font-family:var(--serif); font-size:13px; color:var(--gold); width:24px; flex:0 0 auto;}
+.toc-mid{flex:1; min-width:0;}
+.toc-mid b{display:block; font-size:14px; font-weight:500; color:var(--ivory);}
+.toc-mid small{display:block; font-size:11.5px; color:var(--muted);}
+.toc-state{flex:0 0 auto; font-size:11.5px; color:var(--dim);}
+.toc li.open .toc-state{color:var(--ok);}
+.price-card{border-color:var(--gold-line); background:linear-gradient(165deg,#1f2837 0%, #151e2b 100%);}
+.price-head{display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;}
+.promo-badge{font-size:10.5px; padding:2px 8px; border-radius:99px; border:1px solid var(--gold-line); background:rgba(202,163,95,.14); color:var(--gold-2); letter-spacing:.02em;}
+.price-row{display:flex; align-items:baseline; gap:8px; margin-top:8px; flex-wrap:wrap;}
+.price-row s{color:var(--dim); font-size:15px;}
+.price-row .arrow{color:var(--dim);}
+.price-row strong{font-family:var(--serif); font-weight:400; font-size:34px; line-height:1; color:var(--gold-2); letter-spacing:-.01em;}
+.price-off{font-size:11px; padding:2px 7px; border-radius:99px; background:rgba(202,163,95,.16); color:var(--gold-2);}
+.price-save{margin:7px 0 0; font-size:11.5px; color:var(--gold-2); line-height:1.55;}
+.price-save b{font-weight:600;}
+.price-save.expired{color:var(--muted);}
+.price-desc{margin:8px 0 0; font-size:12.5px; color:var(--muted); line-height:1.6;}
+.order-row{display:flex; align-items:center; gap:8px; margin:14px 0 12px; padding:10px 12px; border-radius:12px; background:rgba(0,0,0,.25); border:1px solid var(--line-2);}
+.order-row span{font-size:11.5px; color:var(--muted);}
+.order-row strong{flex:1; font-family:var(--serif); font-size:19px; letter-spacing:.05em; color:var(--ivory); font-weight:400;}
+.btn-pay{width:100%; flex-direction:column; gap:2px; padding:14px 14px;}
+.btn-pay .pay-main{font-size:15.5px; font-weight:700;}
+.btn-pay .pay-sub{font-size:11.5px; font-weight:500; opacity:.72;}
+.pay-next{margin:10px 0 0; font-size:11.5px; color:var(--dim); line-height:1.55;}
+.demo-note{margin:14px 2px 0; font-size:11px; color:var(--dim); line-height:1.6;}
+.sticky-cta{position:fixed; left:50%; bottom:0; transform:translateX(-50%); width:100%; max-width:430px; z-index:30; padding:26px 14px calc(12px + env(safe-area-inset-bottom)); background:linear-gradient(180deg, rgba(11,17,25,0) 0%, rgba(11,17,25,.94) 34%, #0b1119 100%); pointer-events:none;}
+.sticky-cta[hidden]{display:none;}
+.cta-box{pointer-events:auto; border:1px solid var(--gold-line); border-radius:18px; background:linear-gradient(170deg,#1d2736,#141d2a); padding:10px 11px 11px; box-shadow:0 14px 34px rgba(0,0,0,.5);}
+.cta-price{display:flex; align-items:baseline; justify-content:center; gap:7px; margin-bottom:7px; font-size:12px; color:var(--muted);}
+.cta-price s{color:var(--dim);}
+.cta-price strong{font-family:var(--serif); font-weight:400; font-size:19px; color:var(--gold-2);}
+.cta-price span{font-size:10.5px; color:var(--gold-2);}
+.cta-btn{width:100%; flex-direction:column; gap:1px; padding:12px 12px; border-radius:13px;}
+.cta-btn span{font-size:15px; font-weight:700;}
+.cta-btn small{font-size:11px; font-weight:500; opacity:.72;}
+.cta-btn small b{font-weight:700;}
+
+/* ─────────── 모달 · 바텀시트 · 토스트 ─────────── */
+.modal{position:fixed; inset:0; z-index:70; display:grid; place-items:center; padding:24px; background:rgba(4,7,11,.78);}
+.modal[hidden]{display:none;}
+.modal-card{width:100%; max-width:340px; border-radius:22px; border:1px solid var(--gold-line); background:linear-gradient(170deg,#1e2837,#131b27); padding:24px 20px 18px; text-align:center; box-shadow:0 24px 60px rgba(0,0,0,.6); animation:pop .22s ease both;}
+.modal-card h3{margin:0 0 8px; font-family:var(--serif); font-weight:400; font-size:23px; line-height:1.42; color:var(--ivory);}
+.modal-sub{margin:0 0 18px; font-size:13px; color:var(--ivory-2); line-height:1.65;}
+.modal-sub strong{color:var(--gold-2);}
+.modal-sub b{color:var(--gold-2); font-variant-numeric:tabular-nums;}
+.modal-card .btn{width:100%;}
+.modal-card .btn-ghost{margin-top:8px;}
+.sheet-wrap{position:fixed; inset:0; z-index:60; display:flex; align-items:flex-end; justify-content:center;}
+.sheet-wrap[hidden]{display:none;}
+.sheet-backdrop{position:absolute; inset:0; background:rgba(4,7,11,.72);}
+.sheet{position:relative; width:100%; max-width:430px; max-height:88vh; overflow-y:auto; border-radius:22px 22px 0 0; border-top:1px solid var(--gold-line); background:linear-gradient(180deg,#1b2534,#111925); padding:10px 18px calc(20px + env(safe-area-inset-bottom)); animation:up .24s ease both;}
+@keyframes up{from{transform:translateY(30px); opacity:.5;} to{transform:none; opacity:1;}}
+.sheet-grip{width:38px; height:4px; border-radius:99px; background:#33445a; margin:0 auto 14px;}
+.sheet h3{margin:0; font-family:var(--serif); font-weight:400; font-size:22px; color:var(--ivory);}
+.sheet-sub{margin:2px 0 14px; font-size:12.5px; color:var(--muted);}
+.steps{margin:0 0 12px; padding:0; list-style:none; counter-reset:s; display:flex; flex-direction:column; gap:9px;}
+.steps li{position:relative; padding:11px 12px 11px 40px; border-radius:13px; background:rgba(255,255,255,.03); border:1px solid var(--line-2); font-size:13px; color:var(--ivory-2); line-height:1.55; counter-increment:s;}
+.steps li::before{content:counter(s); position:absolute; left:12px; top:11px; width:20px; height:20px; border-radius:50%; background:rgba(202,163,95,.18); color:var(--gold-2); font-size:11.5px; font-weight:700; display:grid; place-items:center;}
+.steps li b{display:block; color:var(--ivory); font-size:13.5px;}
+.steps li .btn-mini{margin-left:6px; vertical-align:middle; padding:3px 8px; font-size:11px;}
+.payinfo{display:flex; flex-direction:column; gap:6px; margin:10px 0 12px;}
+.payinfo div{display:flex; justify-content:space-between; gap:10px; font-size:12px; padding:9px 11px; border-radius:11px; background:rgba(0,0,0,.22); border:1px dashed var(--line);}
+.payinfo div span{color:var(--muted); flex:0 0 auto;}
+.payinfo div b{color:var(--ivory-2); font-weight:500; text-align:right;}
+.pay-methods{display:flex; flex-direction:column; gap:8px; margin:2px 0 12px;}
+.pay-methods[hidden]{display:none;}
+.bank-box[hidden]{display:none;}
+.pay-link{width:100%; flex-direction:column; gap:2px; padding:13px 14px; text-decoration:none;}
+.pay-link[hidden]{display:none;}
+.pay-link .pay-main{font-size:15px; font-weight:700;}
+.pay-link .pay-sub{font-size:11.5px; font-weight:500; opacity:.78;}
+.bank-box{border-radius:13px; background:rgba(0,0,0,.22); border:1px dashed var(--line); padding:10px 11px; font-size:12px;}
+.bank-line{display:flex; align-items:center; gap:8px;}
+.bank-line > span{color:var(--muted); flex:0 0 auto; min-width:52px;}
+.bank-line strong{flex:1; min-width:0; color:var(--ivory); font-weight:600; text-align:right; font-variant-numeric:tabular-nums; letter-spacing:.01em; word-break:break-all;}
+.bank-line + .bank-line{margin-top:7px; padding-top:7px; border-top:1px solid var(--line-2);}
+.bank-line .btn-mini{flex:0 0 auto;}
+.bank-line[hidden]{display:none;}
+.sheet-note{margin:0 0 14px; font-size:11.5px; color:var(--dim); line-height:1.6;}
+.sheet-actions{display:flex; flex-direction:column; gap:8px;}
+.json-out{margin:12px 0 0; padding:12px; border-radius:12px; background:#0b1119; border:1px solid var(--line-2); font-size:10.5px; line-height:1.5; color:#b9c6d6; white-space:pre-wrap; word-break:break-all; max-height:260px; overflow-y:auto; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
+.toast{position:fixed; left:50%; bottom:156px; transform:translate(-50%, 10px); z-index:80; padding:10px 16px; border-radius:99px; background:#f4efe3; color:#141b26; font-size:13px; font-weight:600; box-shadow:0 10px 26px rgba(0,0,0,.4); opacity:0; pointer-events:none; transition:opacity .2s ease, transform .2s ease; max-width:calc(100vw - 40px); text-align:center;}
+.toast.show{opacity:1; transform:translate(-50%, 0);}
+/* ─────────── v1.2 주문 자동 접수 · 폴백 · 데모 ─────────── */
+.demo-banner{padding:6px 12px; background:repeating-linear-gradient(135deg,#3a2c14 0 12px,#2a2010 12px 24px); border-bottom:1px solid var(--gold-line); color:#f0d59b; font-size:11.5px; font-weight:700; letter-spacing:.02em; text-align:center; line-height:1.45;}
+.demo-banner[hidden]{display:none;}
+body.is-demo #screen-funnel.active{height:calc(100dvh - 29px);}
+.submit-card{margin:0 0 2px; border-radius:15px; padding:11px 13px; border:1px solid var(--line); background:var(--card); font-size:12.5px; line-height:1.55; color:var(--ivory-2);}
+.submit-card.is-ok{border-color:rgba(123,191,154,.55); background:rgba(123,191,154,.09);}
+.submit-card.is-warn{border-color:rgba(208,138,121,.68); background:rgba(208,138,121,.1);}
+.submit-card .sc-title{display:block; font-weight:700; font-size:13px; color:var(--ivory); line-height:1.45; overflow-wrap:anywhere;}
+.submit-card.is-ok .sc-title{color:var(--ok);}
+.submit-card.is-warn .sc-title{color:#f3bdae;}
+.submit-card .sc-sub{display:block; margin-top:3px; font-size:11.5px; color:var(--muted); line-height:1.5; overflow-wrap:anywhere;}
+.submit-card .sc-actions{margin-top:9px;}
+.submit-card .sc-actions .btn{width:100%; padding:11px 12px; font-size:13.5px; border-radius:12px;}
+.sheet-ok,.sheet-warn,.sheet-info{margin:0 0 11px; padding:9px 11px; border-radius:12px; font-size:12px; line-height:1.55;}
+.sheet-ok{border:1px solid rgba(123,191,154,.55); background:rgba(123,191,154,.09); color:#a9dcc4;}
+.sheet-warn{border:1px solid rgba(208,138,121,.65); background:rgba(208,138,121,.1); color:#f3bdae;}
+.sheet-info{border:1px solid var(--line); background:rgba(255,255,255,.03); color:var(--muted);}
+.sheet-ok[hidden],.sheet-warn[hidden],.sheet-info[hidden]{display:none;}
+.copy-group{display:flex; flex-direction:column; gap:8px; margin:0 0 12px; padding-top:12px; border-top:1px dashed var(--line);}
+.copy-group .btn{width:100%; padding:12px 12px; font-size:13.5px;}
+.copy-group .btn-mini{width:100%; padding:11px 12px; font-size:13px; border-radius:13px; overflow-wrap:anywhere;}
+@media (max-width:359px){
+  .hero .title{font-size:27px;}
+  .hero .quote{font-size:16.5px;}
+  .tb-mid{font-size:10.5px;}
+  .tri-row{gap:6px;}
+}
+</style>
+</head>
+<body>
+<div id="app" class="app">
+
+  <!-- ?demo=1 일 때만 표시 -->
+  <div class="demo-banner" id="demo-badge" hidden>[데모 모드] 실제 계좌·카카오페이 링크 숨김 · 외부 전송 안 함</div>
+
+  <!-- ══════════ 1. 랜딩 ══════════ -->
+  <section id="screen-landing" class="screen active" aria-label="랜딩">
+    <header class="topline"><span>사주 리포트</span><span>@woojin.seo_</span></header>
+    <div class="hero">
+      <div class="seal-wrap" aria-hidden="true"><i class="seal-dot"></i><div class="seal">辛</div></div>
+      <p class="eyebrow">서우진이 사주를 봐드립니다</p>
+      <h1 class="title">서우진이 봐주는<br>사주 리포트</h1>
+      <p class="quote">“고죠 사토루는 샘플,<br>이제 네 차례야.”</p>
+      <p class="lead">몇 가지만 물어볼게. 이름이랑 태어난 날.<br>그거면 네 판은 보여.</p>
+      <button type="button" class="btn btn-primary btn-xl" id="btn-start">사주 봐달라고 하기 <span aria-hidden="true">→</span></button>
+      <p class="micro">대화로 8가지만 · 1분이면 끝 · 무당 소품 같은 거 없어</p>
+    </div>
+
+    <details class="sample" id="sample-pdf">
+      <summary>
+        <span class="sum-t">샘플 PDF 요약 보기 <i class="sum-ic" aria-hidden="true">+</i></span>
+        <span class="sum-s">고죠 사토루 · 1989. 12. 07 · 辛丑日柱</span>
+      </summary>
+      <div class="sample-body">
+        <div class="sample-cover">
+          <div class="seal seal-sm" aria-hidden="true">辛</div>
+          <div>
+            <b>고죠 사토루</b>
+            <small>1989. 12. 07 · 辛丑日柱 · 12운성 養</small>
+            <p>겨울 물이 제일 깊은 날,<br>얼어붙은 흙 속에 묻힌 보석.</p>
+          </div>
+        </div>
+        <ol class="sample-lines">
+          <li><span>01</span><div><b>타고난 결 한 줄</b><p>“웃으면서 다 보여주는 척하는데, 진짜는 얼음 밑에 있어.”</p></div></li>
+          <li><span>02</span><div><b>관계 · 연애</b><p>“곁에 사람은 많다. 진짜 속을 아는 사람은 없다.”</p></div></li>
+          <li><span>03</span><div><b>돈 · 일 터지는 타이밍</b><p>“평생 한 번, 판이 뒤집히는 해가 딱 와요.”</p></div></li>
+          <li><span>04</span><div><b>2027년 흐름 &amp; 함정</b><p>“내년 상반기에 제일 조심할 관계가 있어요.”</p></div></li>
+        </ol>
+        <p class="sample-note">샘플 PDF 5쪽 구성 — 표지 / 타고난 결 / 관계·연애 / 돈·일 타이밍 / 2027 흐름 &amp; 신청.<br>실제 신청 리포트에는 <b>2027~2031 연도별 흐름 · 연애운 · 금전운 · 학업·진로운</b>이 들어가요.</p>
+      </div>
+    </details>
+
+    <button type="button" class="linklike" id="btn-sample">고죠 사토루 샘플 결과로 먼저 보기 →</button>
+    <p class="footnote">© @woojin.seo_ · 사주 리포트</p>
+  </section>
+
+  <!-- ══════════ 2. 대화형 입력 퍼널 ══════════ -->
+  <section id="screen-funnel" class="screen" aria-label="사주 입력">
+    <header class="funnel-head">
+      <button type="button" class="icon-btn" id="btn-funnel-back" aria-label="뒤로">‹</button>
+      <div class="progress" role="progressbar" aria-label="진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+      <span class="step-count" id="step-count">1 / 8</span>
+    </header>
+    <div class="chat" id="chat-log" aria-live="polite"></div>
+    <div class="dock" id="dock"></div>
+  </section>
+
+  <!-- ══════════ 3. 불편 경고 ══════════ -->
+  <section id="screen-warning" class="screen" aria-label="읽기 전 경고">
+    <div class="warn-wrap">
+      <div class="seal seal-sm" aria-hidden="true">辛</div>
+      <p class="eyebrow" style="margin-top:14px">읽기 전에, 잠깐</p>
+      <h2 class="warn-title">이 리포트는 조금<br>불편할 수 있어요.</h2>
+      <p class="warn-body">들키고 싶지 않았던 성격의 결, 인간관계 약점, 피해야 할 시기가 그대로 적혀 있어요.</p>
+      <p class="warn-q">그래도 읽으시겠어요?</p>
+      <button type="button" class="btn btn-primary btn-xl" id="btn-continue">……계속 읽기</button>
+      <button type="button" class="btn btn-ghost" id="btn-warn-stop">안 볼래, 돌아갈게</button>
+    </div>
+  </section>
+
+  <!-- ══════════ 4. 티저 + 블러 페이월 ══════════ -->
+  <section id="screen-teaser" class="screen" aria-label="사주 리포트 미리보기">
+    <div class="timerbar" id="timerbar">
+      <div class="tb-left">
+        <span class="tb-clock">⏳ <b id="timer-text">30:00</b></span>
+        <span class="tb-note" id="tb-note">프로모션 마감까지</span>
+      </div>
+      <div class="tb-mid" id="tb-mid"><s>29,900원</s> → <b>9,900원</b></div>
+      <button type="button" class="tb-close" id="btn-close-teaser" aria-label="닫기">×</button>
+    </div>
+    <div class="report" id="teaser-body"></div>
+    <div class="sticky-cta" id="sticky-cta" hidden>
+      <div class="cta-box">
+        <div class="cta-price"><s>29,900원</s><strong>9,900원</strong><span>지금만</span></div>
+        <button type="button" class="btn btn-primary cta-btn" id="btn-pay-sticky">
+          <span>카카오페이 송금/계좌이체 신청</span>
+          <small>주문번호: <b>SJ-XXXX</b> 복사</small>
+        </button>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<!-- 이탈 방지 모달 -->
+<div class="modal" id="modal-exit" role="dialog" aria-modal="true" aria-labelledby="exit-title" hidden>
+  <div class="modal-card">
+    <div class="seal seal-xs" aria-hidden="true">辛</div>
+    <h3 id="exit-title">할인 혜택 <span id="exit-discount">20,000원</span> 두고<br>나가시겠어요?</h3>
+    <p class="modal-sub" id="exit-sub">지금 나가면 <s id="exit-regular">29,900원</s> → <strong id="exit-sale">9,900원</strong> 할인과<br>남은 시간 <b id="exit-time">29:12</b>가 사라져요.</p>
+    <p class="modal-sub" id="exit-sub-expired" hidden>프로모션 시간이 끝나서 지금은 정가 <strong id="exit-regular-2">29,900원</strong>으로 신청돼요.</p>
+    <button type="button" class="btn btn-primary" id="btn-exit-stay">더 볼래요</button>
+    <button type="button" class="btn btn-ghost" id="btn-exit-leave">나갈래요</button>
+  </div>
+</div>
+
+<!-- 1단계 송금/계좌이체 안내 시트 -->
+<div class="sheet-wrap" id="sheet-pay" hidden>
+  <div class="sheet-backdrop" data-close-sheet></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <h3 id="sheet-title">1단계 신청 방법</h3>
+    <p class="sheet-sub">카카오페이 송금 / 계좌이체 · 주문번호로 입금 확인</p>
+    <p class="sheet-ok" id="sheet-submit-ok" hidden>✅ 주문 접수 완료 — 주문 내용이 주문관리 Google 시트에 저장됐어.</p>
+    <p class="sheet-warn" id="sheet-submit-warn" hidden>⚠️ 자동 접수가 연결되지 않았거나 실패했어요 — 아래 [신청 내용 전체 복사]로 DM(@woojin.seo_) 보내주세요</p>
+    <p class="sheet-info" id="sheet-sample-note" hidden>지금은 샘플(고죠 사토루) 결과예요. 실제 신청은 랜딩의 [사주 봐달라고 하기]로 이름·연락처를 입력하면 주문 내용이 자동으로 접수돼요.</p>
+    <ol class="steps">
+      <li><b>주문번호 복사 <button type="button" class="btn-mini" id="btn-copy-order2">복사</button></b><span id="sheet-order">SJ-XXXX</span></li>
+      <li><b><span id="sheet-price">9,900원</span> 송금</b>아래 카카오페이 송금 버튼을 누르거나, 계좌이체로 보내줘.</li>
+      <li><b>입금자명에 주문번호</b>주문번호(또는 이름 + 주문번호 뒤 4자리)를 적어줘. 예: <span id="sheet-order-eg">홍길동 SJ-XXXX</span></li>
+      <li><b>입금 확인 후 리포트 발송</b>입금이 확인되면 적어둔 연락처/이메일로 완성본 PDF를 보내줄게. 평일 18시 이후 순차 발송 · 최대 24시간 이내.</li>
+    </ol>
+    <div class="pay-methods">
+      <a class="btn btn-primary pay-link" id="link-kakaopay" href="https://qr.kakaopay.com/FRETAi2JK" target="_blank" rel="noopener noreferrer">
+        <span class="pay-main">카카오페이로 <span id="sheet-price-kp">9,900원</span> 송금</span>
+        <span class="pay-sub">받는 분 <b id="kakaopay-receiver">이상윤</b> · 카카오페이 앱이 열려</span>
+      </a>
+      <div class="bank-box">
+        <div class="bank-line"><span>계좌이체</span><strong><span id="bank-name">NH농협은행</span> <span id="bank-account">3022004278771</span></strong><button type="button" class="btn-mini" id="btn-copy-account">복사</button></div>
+        <div class="bank-line"><span>예금주</span><strong id="bank-holder">이상윤(캐스터)</strong></div>
+      </div>
+    </div>
+    <p class="sheet-note" id="sheet-note">입금자명에 주문번호를 꼭 적어줘. 입금 확인 후 평일 18시 이후 순차 발송 · 최대 24시간 이내로 적어둔 연락처/이메일로 완성본을 보내줄게.</p>
+    <div class="copy-group" id="sheet-copy-group">
+      <button type="button" class="btn btn-ghost" id="btn-copy-application-sheet">신청 내용 전체 복사</button>
+      <button type="button" class="btn-mini" id="btn-copy-depositor-sheet">입금자명 복사 (홍길동 SJ-XXXX)</button>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-primary" id="btn-sheet-json">신청 요약 JSON 보기</button>
+      <button type="button" class="btn btn-ghost" data-close-sheet>닫기</button>
+    </div>
+    <pre class="json-out" id="json-out" hidden></pre>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =====================================================================
+   * 1) CONFIG — 가격 · 타이머 · 결제 단계 (3단계 확장 시 여기만 교체)
+   * ===================================================================== */
+  const PAYMENT_CONFIG = {
+    currency: 'KRW',
+    /* 기간제 프로모션 — 정가 29,900원 → 프로모션가 9,900원 (20,000원 · 약 67% 할인).
+       이 두 숫자만 바꾸면 화면 전체(타이머바·가격 카드·고정 CTA·이탈 모달·송금 시트)에 자동 반영됨 */
+    regularPrice: 29900,
+    salePrice: 9900,
+    promoBadge: true,           // true면 '기간제 프로모션가' 배지 표시
+    promoLabel: '기간제 프로모션가',
+    discountMinutes: 30,        // 상단 카운트다운 프로모션 타이머(분) — 만료 시 정가(regularPrice) 복귀
+    stage: 1,                   // 1: 송금/계좌이체 · 2: 리틀리·크티 · 3: 토스페이먼츠·카카오페이 PG
+    mode: 'live',               // 'live': 실제 입금 계좌·카카오페이 송금링크로 받고 입금 확인 후 PDF 발송 · 'demo': 테스트용
+    /* 1단계 결제 수단 — 실제 값 (시트·안내문·JSON 모두 이 값에서 채워짐) */
+    kakaopayLink: 'https://qr.kakaopay.com/FRETAi2JK',   // 카카오페이 송금 링크
+    kakaopayReceiver: '이상윤',                          // 카카오페이 받는 분
+    bankName: 'NH농협은행',                              // 계좌이체 은행
+    bankAccount: '3022004278771',                        // 계좌이체 계좌번호
+    accountHolder: '이상윤(캐스터)',                     // 계좌이체 예금주 (통장 표기명)
+    fulfillment: '입금 확인 후 평일 18시 이후 순차 발송 · 최대 24시간 이내',   // 발송 안내
+    nextStages: '다음 단계 예정 — 2단계 리틀리·크티 / 3단계 토스페이먼츠·카카오페이 PG',
+    /* ── v1.2 주문 자동 저장 (Google Sheets + Apps Script, 무료) ──
+       orderEndpoint: Apps Script 웹 앱 배포 후 나오는 /exec URL을 이 한 줄에 붙여넣으면 즉시 활성화.
+       비어 있거나 전송 실패/타임아웃이면 화면에 경고 배지 + 원클릭 '신청 내용 복사' 폴백이 뜸 (조용히 넘어가지 않음) */
+    orderEndpoint: 'https://script.google.com/macros/s/AKfycbwaHrruGOudiDosoLzwkub7mgunFhr73YFRrRMDxBgu2Exm_MmRrb7I83Uai2NTRYLZ8A/exec',
+    fallbackDmHandle: '@woojin.seo_',                   // 자동 접수 실패 시 신청 내용을 보낼 DM 핸들
+    submitTimeoutMs: 12000                              // 주문 POST 타임아웃(ms)
+  };
+
+  /* ?demo=1 로 열면 실제 계좌·카카오페이 링크를 숨기고 [데모 모드] 배지를 띄우며 외부 전송을 하지 않음 */
+  const DEMO_MODE = /[?&]demo=1(?:&|$)/.test(String(window.location.search || ''));
+
+  /* =====================================================================
+   * 2) DATA — 일간(천간) 10종 사전 (렌더 전용 정적 데이터)
+   * ===================================================================== */
+  const EL_HANJA = { 목: '木', 화: '火', 토: '土', 금: '金', 수: '水' };
+
+  const STEMS = [
+    { ko:'갑', hanja:'甲', el:'목', img:'큰 나무',
+      headline:'혼자서 다 짊어지고, 도와달라는 말을 못 해요.',
+      keywords:['책임감','고집','앞장섬'],
+      para:'갑목은 곧게 뻗는 큰 나무예요. 남들이 기대는 자리면 어김없이 서는데, 정작 자기가 기대는 법을 몰라요. "괜찮아"를 입에 달고 살면서 속은 제일 자주 삭여요. 방향이 한 번 틀어지면 끝까지 밀어붙이는 게 무기이자 함정이에요.',
+      moneyYear:2028, moneyMonth:'5월', moneyDetail:'팀이 바뀌거나 새 판에 발을 들이는 달. 먼저 나서는 쪽이 이득을 챙겨요.',
+      nextLove:'나보다 조용한 사람. 말로 안 해도 챙겨주는 쪽이라야 오래 가요.',
+      trap:'윗사람인 척하는 동기. 네 공을 자기 걸로 바꿔 말하는 사람이에요.',
+      worryHint:'답은 더 버티기가 아니라, 한 번 내려놓기에 가까워요.' },
+    { ko:'을', hanja:'乙', el:'목', img:'덩굴·풀',
+      headline:'휘어지는 척하지만, 꺾이지는 않아요.',
+      keywords:['유연함','눈치','집념'],
+      para:'을목은 바람에 휘어도 뿌리는 놓지 않는 풀이에요. 분위기를 읽는 눈이 좋아서 어디서든 편하게 지내요. 다만 "싫어"를 제때 못 말해서, 참았던 게 한꺼번에 터지고 나면 스스로가 낯설어져요.',
+      moneyYear:2027, moneyMonth:'9월', moneyDetail:'작게 시작한 일이 사람을 통해 커지는 달. 혼자 하려고 하면 놓쳐요.',
+      nextLove:'네가 먼저 다가가면 도망가는 사람. 천천히 기다려주는 쪽이에요.',
+      trap:'제일 친한 척하는 사람. 네 속얘기를 남한테 옮기는 사람이에요.',
+      worryHint:'답은 참는 게 아니라, 한 번은 정면으로 말해보는 쪽에 있어요.' },
+    { ko:'병', hanja:'丙', el:'화', img:'태양',
+      headline:'다들 웃게 만드는 사람이, 정작 자기는 안 웃어요.',
+      keywords:['존재감','직진','자존심'],
+      para:'병화는 태양이라, 가만히 있어도 사람들이 모여요. 분위기를 띄우는 게 본능이에요. 근데 화가 나면 그 자리에서 다 태워버려요. 식은 다음에 혼자 후회하는 게 늘 반복돼요.',
+      moneyYear:2028, moneyMonth:'7월', moneyDetail:'사람 앞에 서는 일이 돈이 되는 달. 이름을 먼저 알리는 쪽이 이겨요.',
+      nextLove:'너를 웃게 하는 사람보다, 너의 진지한 얼굴을 처음으로 견뎌주는 사람.',
+      trap:'네 기세에 밀려 장단만 맞춰주는 사람. 나중에 제일 크게 발목 잡아요.',
+      worryHint:'답은 더 밝아지는 게 아니라, 힘든 얼굴을 한 사람에게 보여주는 거예요.' },
+    { ko:'정', hanja:'丁', el:'화', img:'촛불',
+      headline:'한 사람한테 전부를 거는, 불이 꺼지면 다 사라져요.',
+      keywords:['직관','섬세함','집착'],
+      para:'정화는 촛불이에요. 좁고 깊게 사랑하고, 좁고 깊게 미워해요. 분위기와 표정 하나까지 다 읽어서 상대가 피곤해질 때가 있어요. 불을 조금만 낮춰도 오래 타는데, 그게 제일 어려워요.',
+      moneyYear:2027, moneyMonth:'11월', moneyDetail:'오래 묵힌 실력이 값으로 바뀌는 달. 조급해하면 놓쳐요.',
+      nextLove:'너의 세세한 기분을 물어봐 주는 사람. 귀찮아하지 않는 사람이 정답.',
+      trap:'불을 지르고 도망가는 사람. 연락이 뜸하다 갑자기 확 붙는 사람이에요.',
+      worryHint:'답은 더 타오르기가 아니라, 한 사람에게만 불을 켜두는 거예요.' },
+    { ko:'무', hanja:'戊', el:'토', img:'산',
+      headline:'아무 일도 아닌 척하지만, 다 안에 쌓아두고 있어요.',
+      keywords:['묵직함','신뢰','고집'],
+      para:'무토는 산이에요. 쉽게 흔들리지 않고, 무슨 일이 있어도 자리를 지켜요. 하지만 속에 쌓아둔 얘기를 꺼내는 데 몇 년이 걸려요. 그 사이에 사람들은 네가 괜찮은 줄 알아요.',
+      moneyYear:2029, moneyMonth:'4월', moneyDetail:'오래 버틴 자리가 인정받는 달. 새로 벌이기보다 지키는 쪽이 커요.',
+      nextLove:'너보다 말이 많은 사람. 네 침묵을 어색해하지 않는 사람.',
+      trap:'네가 다 맞춰줄 거라 믿고 기대는 사람. 부탁이 요구로 바뀌는 사람이에요.',
+      worryHint:'답은 더 참기가 아니라, 한 번은 약한 소리를 꺼내는 거예요.' },
+    { ko:'기', hanja:'己', el:'토', img:'논밭',
+      headline:'다 품어주느라 정작 자기 몫을 못 챙겨요.',
+      keywords:['다정함','현실감','걱정'],
+      para:'기토는 논밭이에요. 누가 뭘 심어도 잘 자라게 해주는 사람이에요. 지금 이 순간을 세세하게 챙기느라, 정작 자기 계획은 뒤로 밀려요. 거절을 배우는 게 이번 생 숙제예요.',
+      moneyYear:2027, moneyMonth:'6월', moneyDetail:'작은 돈이 새는 걸 막으면 그대로 모이는 달. 현실 계산이 곧 재물이에요.',
+      nextLove:'너를 챙겨주는 사람. 근데 너는 그게 부담스러워서 도망가요.',
+      trap:'너를 제일 불쌍해하는 사람. 위로인 척하며 널 작게 만드는 사람이에요.',
+      worryHint:'답은 더 챙기기가 아니라, 이번엔 네 몫을 먼저 챙기는 거예요.' },
+    { ko:'경', hanja:'庚', el:'금', img:'도검',
+      headline:'"아니면 끝"이라고 정리해버리는 게 너무 빨라요.',
+      keywords:['결단','직설','의리'],
+      para:'경금은 칼이에요. 옳고 그름이 분명하고, 한 번 정하면 미련 없어요. 말이 칼처럼 나가서 상처를 낸 적도 있어요. 근데 그 사람을 위해 그런 거면, 조금은 돌려 말해도 돼요.',
+      moneyYear:2028, moneyMonth:'1월', moneyDetail:'결정을 미루던 일이 정리되며 돈이 따라오는 달. 끊을 건 끊어야 열려요.',
+      nextLove:'네 직설을 웃어넘기는 사람. 하지만 할 말은 끝까지 하는 사람.',
+      trap:'네가 한 번 끊어낼 거라 믿고 무리하는 사람. 네 칼을 남한테 대신 휘두르게 하는 사람이에요.',
+      worryHint:'답은 더 자르기가 아니라, 한 번은 다시 물어보는 쪽에 있어요.' },
+    { ko:'신', hanja:'辛', el:'금', img:'보석',
+      headline:'웃으면서 다 보여주는 척하는데, 진짜는 아무한테도 안 보여줘요.',
+      keywords:['예민함','완벽','자존심'],
+      para:'신금은 얼음 밑에 묻힌 보석이에요. 겉은 차갑고 매끈한데, 안쪽은 사람이 그립고 소중한 걸 오래 품어요. 한 번 금 가면 끝까지 안 아물어서, 그 뒤로는 웃어도 거리가 있어요. 문제는 본인이 다 숨겼다고 믿는다는 거예요.',
+      moneyYear:2028, moneyMonth:'3월', moneyDetail:'2028년 무신년 — 판이 뒤집히는 해. 그 3월에 목돈·기회가 들어와요.',
+      nextLove:'"괜찮아?"라고 한 번 물어봐 주는 사람. 그리고 대답을 기다려주는 사람.',
+      trap:'너를 제일 잘 아는 척하는 사람. 네 약점을 지식으로 쓰는 사람이에요.',
+      worryHint:'답은 더 숨기가 아니라, 한 사람에게만은 다 보여주는 거예요.' },
+    { ko:'임', hanja:'壬', el:'수', img:'바다',
+      headline:'다 품어주려다, 지금 뭘 원하는지 스스로도 몰라요.',
+      keywords:['넓음','자유','변덕'],
+      para:'임수는 바다예요. 안에 뭔들 담을 수 있어서, 사람들이 다 기대요. 근데 깊어질수록 바닥에 닿는 시간이 오래 걸려요. 지금 뭐가 하고 싶은지, 가끔은 스스로도 헷갈려요.',
+      moneyYear:2027, moneyMonth:'8월', moneyDetail:'흩어진 길이 하나로 모이는 달. 하나만 고르면 돈도 따라와요.',
+      nextLove:'네 변덕을 같이 놀아주는 사람. 근데 너를 묶으려는 사람은 안 돼요.',
+      trap:'네가 다 받아줄 거라 믿고 계속 던지는 사람. 바다가 너무 넓은 게 약점이에요.',
+      worryHint:'답은 더 넓어지기가 아니라, 한 가지를 붙잡아보는 거예요.' },
+    { ko:'계', hanja:'癸', el:'수', img:'이슬비',
+      headline:'남 눈치 보느라, 지친 줄도 모르고 계속 맞아주고 있어요.',
+      keywords:['감수성','공감','여림'],
+      para:'계수는 이슬비예요. 조용히 스며들어서 사람 마음을 알아서 먼저 챙겨요. 대신 상대의 기분을 내가 다 책임지려고 해서, 혼자 서서히 지쳐요. 비가 그칠 시간을 스스로 만들어줘야 해요.',
+      moneyYear:2029, moneyMonth:'10월', moneyDetail:'조용히 쌓아둔 게 드러나는 달. 남 몰래 준비한 쪽이 이겨요.',
+      nextLove:'네 감정을 받아주는 사람. 네가 먼저 웃어주지 않아도 괜찮은 사람.',
+      trap:'네 감정을 자주 소모시키는 사람. 힘든 얘기만 계속 들어내는 사람이에요.',
+      worryHint:'답은 더 맞춰주기가 아니라, 지금 한 번 "아니"라고 말하는 거예요.' }
+  ];
+
+  const STEM_KO = ['갑','을','병','정','무','기','경','신','임','계'];
+  const STEM_HANJA = ['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'];
+  const BRANCH_KO = ['자','축','인','묘','진','사','오','미','신','유','술','해'];
+  const BRANCH_HANJA = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+
+  const SAMPLE_ANSWERS = {
+    name:'고죠 사토루', gender:'남', birthYear:1989, birthMonth:12, birthDay:7,
+    birthTimeKnown:false, birthHour:null, birthMinute:null,
+    loveStatus:'solo', queerStandard:false, jobStatus:null,
+    worry:'인기는 많은데 진짜 내 편은 없는 것 같아', contact:''
+  };
+  const SAMPLE_ORDER_ID = 'SJ-1989';
+
+  /* =====================================================================
+   * 3) ANALYZE — 입력값 → 분석 JSON (순수 함수 · DOM 접근 없음)
+   * ===================================================================== */
+  function pad2(n) { return String(n).padStart(2, '0'); }
+
+  /* 율리우스일(JDN) — 60갑자 일주 계산용 */
+  function jdn(y, m, d) {
+    const a = Math.floor((14 - m) / 12);
+    const yy = y + 4800 - a;
+    const mm = m + 12 * a - 3;
+    return d + Math.floor((153 * mm + 2) / 5) + 365 * yy + Math.floor(yy / 4) - Math.floor(yy / 100) + Math.floor(yy / 400) - 32045;
+  }
+  /* 일주 인덱스(0=甲子). 검증: 1989-12-07 → 37(辛丑), 2000-01-01 → 54(戊午) */
+  function dayPillarIndex(y, m, d) {
+    return (((jdn(y, m, d) + 49) % 60) + 60) % 60;
+  }
+
+  function computeChart(birth) {
+    let y = birth.birthYear, m = birth.birthMonth, d = birth.birthDay;
+    // 밤 11시(23시) 이후 출생은 다음 날 자시(子時)로 일주를 계산
+    let rolled = false;
+    if (birth.birthTimeKnown && birth.birthHour >= 23) {
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      dt.setUTCDate(dt.getUTCDate() + 1);
+      y = dt.getUTCFullYear(); m = dt.getUTCMonth() + 1; d = dt.getUTCDate();
+      rolled = true;
+    }
+    const dIdx = dayPillarIndex(y, m, d);
+    const stemIdx = dIdx % 10;
+    const branchIdx = dIdx % 12;
+
+    // 연주 — 입춘(약 2월 4일) 전 출생은 전년도 기준 간이 계산
+    const yYear = (m === 1 || (m === 2 && d < 4)) ? birth.birthYear - 1 : birth.birthYear;
+    const yStem = (((yYear - 4) % 10) + 10) % 10;
+    const yBranch = (((yYear - 4) % 12) + 12) % 12;
+
+    // 시주 — 오서둔: 일간에 따라 자시 천간이 정해짐
+    let hourPillar = null;
+    if (birth.birthTimeKnown) {
+      const hBranch = Math.floor(((birth.birthHour + 1) % 24) / 2);
+      const hStem = ((stemIdx % 5) * 2 + hBranch) % 10;
+      hourPillar = {
+        stem: STEM_KO[hStem], stemHanja: STEM_HANJA[hStem],
+        branch: BRANCH_KO[hBranch], branchHanja: BRANCH_HANJA[hBranch],
+        label: STEM_KO[hStem] + BRANCH_KO[hBranch]
+      };
+    }
+
+    const notes = ['일주·일간은 60갑자(JDN) 기준으로 계산했어요.'];
+    if (birth.birthTimeKnown) notes.push('밤 11시(23시) 이후 출생은 다음 날 자시(子時)로 계산했어요.');
+    notes.push('연주는 입춘(2월 4일) 전 출생이면 전년도 기준으로 간이 계산했어요.');
+
+    return {
+      dayPillar: {
+        index: dIdx,
+        stemIndex: stemIdx, branchIndex: branchIdx,
+        stem: STEM_KO[stemIdx], stemHanja: STEM_HANJA[stemIdx],
+        branch: BRANCH_KO[branchIdx], branchHanja: BRANCH_HANJA[branchIdx],
+        label: STEM_KO[stemIdx] + BRANCH_KO[branchIdx],
+        hanjaLabel: STEM_HANJA[stemIdx] + BRANCH_HANJA[branchIdx]
+      },
+      dayStem: {
+        index: stemIdx, ko: STEM_KO[stemIdx], hanja: STEM_HANJA[stemIdx],
+        element: STEMS[stemIdx].el, yinYang: stemIdx % 2 === 0 ? '양(陽)' : '음(陰)'
+      },
+      yearPillar: {
+        stem: STEM_KO[yStem], stemHanja: STEM_HANJA[yStem],
+        branch: BRANCH_KO[yBranch], branchHanja: BRANCH_HANJA[yBranch],
+        label: STEM_KO[yStem] + BRANCH_KO[yBranch]
+      },
+      hourPillar,
+      rolledToNextDay: rolled,
+      notes
+    };
+  }
+
+  /* 입력 answers → 분석 JSON (화면 렌더는 이 객체만 보고 그린다) */
+  function buildAnalysis(a, orderId, mode) {
+    const btKnown = !!a.birthTimeKnown;
+    const birth = {
+      birthYear: +a.birthYear, birthMonth: +a.birthMonth, birthDay: +a.birthDay,
+      birthTimeKnown: btKnown, birthHour: btKnown ? +a.birthHour : null
+    };
+    const chart = computeChart(birth);
+    const stem = STEMS[chart.dayStem.index];
+    const worry = (a.worry || '').trim();
+    const queer = !!a.queerStandard;
+    const fullName = stem.ko + stem.el + '(' + stem.hanja + EL_HANJA[stem.el] + ')';
+
+    const locked = [
+      {
+        id: 'money', icon: '💰', tag: '재물 · 돈', title: '목돈·기회가 들어오는 달',
+        preview: stem.moneyYear + '년 ' + stem.moneyMonth + ', 목돈·기회가 들어오는 달',
+        detail: stem.moneyDetail
+      },
+      {
+        id: 'love', icon: '💘', tag: '연애 · 인연', title: '다음 연애 상대의 결정적 특징',
+        preview: '다음 연애 상대의 결정적 특징',
+        detail: (queer ? '같은 성별 기준으로 볼 때 — ' : '') + stem.nextLove
+      },
+      {
+        id: 'trap', icon: '⚠️', tag: '위기 · 관계', title: '2027년 상반기, 반드시 피해야 할 관계/함정',
+        preview: '2027년 상반기, 반드시 피해야 할 관계/함정',
+        detail: stem.trap
+      },
+      {
+        id: 'worry', icon: '📝', tag: '내 고민 직답', title: '챕터 9 · 내 고민 직답',
+        preview: worry ? '네 고민(“' + worry + '”)에 대한 직답은 챕터 9에 적어뒀어' : '네 고민에 대한 직답은 챕터 9에 적어뒀어',
+        detail: '챕터 9 — ' + stem.worryHint
+      }
+    ];
+
+    const chapters = [
+      { no: '01', title: '원국 · 타고난 판', locked: false, note: '무료 공개 중' },
+      { no: '02', title: '연애 · 인연', locked: true, note: queer ? '동성·퀴어 기준 포함' : '' },
+      { no: '03', title: '다가올 위기', locked: true, note: '' },
+      { no: '04', title: '인간관계 (귀인·악인)', locked: true, note: '' },
+      { no: '05', title: '금전 · 학업 · 진로', locked: true, note: '' },
+      { no: '09', title: '내 고민 직답', locked: true, note: worry ? '“' + worry + '”' : '' }
+    ];
+
+    return {
+      schema: 'woojin-saju-report/v1',
+      generatedAt: new Date().toISOString(),
+      orderId: orderId,
+      mode: mode || 'self',
+      input: {
+        name: (a.name || '').trim(),
+        gender: a.gender || 'none',
+        birthDate: a.birthYear + '-' + pad2(a.birthMonth) + '-' + pad2(a.birthDay),
+        birthYear: +a.birthYear, birthMonth: +a.birthMonth, birthDay: +a.birthDay,
+        birthTimeKnown: btKnown,
+        birthHour: btKnown ? +a.birthHour : null,
+        birthMinute: btKnown ? (+a.birthMinute || 0) : null,
+        loveStatus: a.loveStatus || null,
+        queerStandard: queer,
+        jobStatus: a.jobStatus || null,
+        worry: worry,
+        contact: (a.contact || '').trim()
+      },
+      chart: chart,
+      free: {
+        hanja: stem.hanja,
+        fullName: fullName,
+        element: stem.el,
+        image: stem.img,
+        headline: stem.headline,
+        keywords: stem.keywords.slice(),
+        paragraph: stem.para
+      },
+      locked: locked,
+      chapters: chapters,
+      pricing: {
+        currency: PAYMENT_CONFIG.currency,
+        regularPrice: PAYMENT_CONFIG.regularPrice,
+        salePrice: PAYMENT_CONFIG.salePrice,
+        discountAmount: PAYMENT_CONFIG.regularPrice - PAYMENT_CONFIG.salePrice,
+        discountPercent: Math.round((1 - PAYMENT_CONFIG.salePrice / PAYMENT_CONFIG.regularPrice) * 100),
+        promoBadge: PAYMENT_CONFIG.promoBadge,
+        promoLabel: PAYMENT_CONFIG.promoLabel,
+        discountMinutes: PAYMENT_CONFIG.discountMinutes,
+        stage: PAYMENT_CONFIG.stage
+      },
+      meta: {
+        engine: 'local-only',
+        transmitted: false,
+        demo: DEMO_MODE,
+        endpointConfigured: !DEMO_MODE && !!String(PAYMENT_CONFIG.orderEndpoint || '').trim()
+      }
+    };
+  }
+
+  /* 3단계 확장 지점: PG 결제 성공(웹훅) → 이 payload로 PDF 생성 → 입력한 연락처로 발송 */
+  function buildReportPayload(analysis) {
+    return {
+      kind: 'woojin-saju-report-payload',
+      schema: 'woojin-saju-report/v1',
+      orderId: analysis.orderId,
+      createdAt: analysis.generatedAt,
+      mode: analysis.mode,
+      stage: PAYMENT_CONFIG.stage,
+      payment: {
+        method: 'kakaopay-transfer | bank-transfer',
+        amount: (state.timer && state.timer.expired) ? analysis.pricing.regularPrice : analysis.pricing.salePrice,
+        regularPrice: analysis.pricing.regularPrice,
+        promoPrice: analysis.pricing.salePrice,
+        currency: analysis.pricing.currency,
+        status: 'unpaid',            // 입금 대기 — 입금자명/주문번호로 입금 확인 후 PDF 발송
+        kakaopay: { link: PAYMENT_CONFIG.kakaopayLink, receiver: PAYMENT_CONFIG.kakaopayReceiver },
+        bankTransfer: { bank: PAYMENT_CONFIG.bankName, account: PAYMENT_CONFIG.bankAccount, holder: PAYMENT_CONFIG.accountHolder },
+        depositMemo: '입금자명에 주문번호(' + analysis.orderId + ')를 적어 입금',
+        fulfillment: PAYMENT_CONFIG.fulfillment
+      },
+      customer: { name: analysis.input.name, contact: analysis.input.contact },
+      chart: analysis.chart,
+      sections: { free: analysis.free, locked: analysis.locked, chapters: analysis.chapters },
+      submission: {
+        endpointConfigured: !DEMO_MODE && !!String(PAYMENT_CONFIG.orderEndpoint || '').trim(),
+        demo: DEMO_MODE,
+        status: (state.submission && state.submission.status) || 'idle',
+        transmitted: !!(analysis.meta && analysis.meta.transmitted),
+        submittedAt: (state.submission && state.submission.at) || null,
+        error: (state.submission && state.submission.error) || null
+      },
+      next: '3단계 확장 지점: PG 웹훅 → 이 payload로 PDF 생성 → 입력한 연락처로 발송'
+    };
+  }
+
+  /* =====================================================================
+   * 4) STATE
+   * ===================================================================== */
+  const TIMER_KEY = 'woojin_funnel_deadline_v1';
+
+  function blankAnswers() {
+    return {
+      name: '', gender: '', birthYear: '', birthMonth: '', birthDay: '',
+      birthTimeKnown: true, birthHour: null, birthMinute: null,
+      loveStatus: '', queerStandard: false, jobStatus: '',
+      worry: '', contact: ''
+    };
+  }
+
+  const state = {
+    screen: 'landing',      // landing | funnel | warning | teaser
+    step: 0,                // STEPS 인덱스 (TOTAL이면 주문번호 확인 단계)
+    answers: blankAnswers(),
+    orderId: null,
+    mode: 'self',
+    analysis: null,
+    submission: { status: 'idle', orderId: null, error: null, at: null, row: null },  // idle | pending | submitted | failed | unconfigured | demo
+    timer: { deadline: null, expired: false }
+  };
+
+  const LOVE_LABEL = { solo: '솔로', crush: '짝사랑·썸', inlove: '애인 있음', reunion: '재회 원함', married: '결혼' };
+  const JOB_LABEL = { student: '학생', seeking: '구직 중', office: '직장인', biz: '사업', free: '프리랜서', rest: '쉬는 중' };
+  const GENDER_LABEL = { '남': '남자', '여': '여자', none: '밝히지 않음' };
+
+  const STEPS = [
+    { id: 'name',    type: 'text' },
+    { id: 'gender',  type: 'chips', key: 'gender', auto: true, options: [['남', '남자'], ['여', '여자'], ['none', '밝히지 않을래']] },
+    { id: 'birth',   type: 'birth' },
+    { id: 'time',    type: 'time' },
+    { id: 'love',    type: 'love' },
+    { id: 'job',     type: 'chips', key: 'jobStatus', auto: true, options: [['student', '학생'], ['seeking', '구직 중'], ['office', '직장인'], ['biz', '사업'], ['free', '프리랜서'], ['rest', '쉬는 중']] },
+    { id: 'worry',   type: 'worry' },
+    { id: 'contact', type: 'contact' }
+  ];
+  const TOTAL = STEPS.length;
+
+  function questionOf(id) {
+    const a = state.answers;
+    switch (id) {
+      case 'name':    return { text: '그래. 이름부터 알려줄래?', sub: '리포트에 불러줄 이름이 필요해서.' };
+      case 'gender':  return { text: '좋아, ' + a.name + '님. 성별은 어떻게 볼까?', sub: '사주는 남녀에 따라 읽는 결이 조금 달라.' };
+      case 'birth':   return { text: '그래, 생년월일은?', sub: '양력 기준으로 볼게. 시간은 다음에 물어볼게.' };
+      case 'time':    return { text: '그래, 몇 시에 태어났어?', sub: '몰라도 괜찮아. 그럼 시주 빼고 볼게.' };
+      case 'love':    return { text: '좋아. 연애 쪽도 좀 볼게.', sub: '지금 연애 상태는 어떻게 돼?' };
+      case 'job':     return { text: '지금은 뭐 하고 지내?', sub: '학업·일 쪽 보려고.' };
+      case 'worry':   return { text: '요즘 제일 걸리는 거 하나만.', sub: '없으면 건너뛰어도 돼.' };
+      case 'contact': return { text: '마지막. 리포트 받을 곳만 남겨줘.', sub: '이메일이든 연락처든. 리포트 제작·발송을 위해 주문관리 Google 시트에만 안전하게 저장되며, 다른 용도로 쓰지 않아요.' };
+      case 'confirm': return { text: '좋아, ' + a.name + '님. 다 봤어.', sub: '주문번호는 아래에 만들어 뒀어. 잊지 말고 챙겨둬.' };
+      default:        return { text: '', sub: '' };
+    }
+  }
+
+  function answerTextOf(id) {
+    const a = state.answers;
+    switch (id) {
+      case 'name':    return a.name;
+      case 'gender':  return GENDER_LABEL[a.gender] || a.gender;
+      case 'birth':   return a.birthYear + '. ' + pad2(a.birthMonth) + '. ' + pad2(a.birthDay) + ' (양력)';
+      case 'time':    return a.birthTimeKnown ? pad2(a.birthHour) + '시 ' + pad2(a.birthMinute || 0) + '분' : '생시 모름';
+      case 'love':    return (LOVE_LABEL[a.loveStatus] || '') + (a.queerStandard ? ' · 퀴어 기준' : '');
+      case 'job':     return JOB_LABEL[a.jobStatus] || '';
+      case 'worry':   return a.worry ? a.worry : '건너뜀';
+      case 'contact': return a.contact;
+      default:        return '';
+    }
+  }
+
+  /* =====================================================================
+   * 5) RENDER
+   * ===================================================================== */
+  const $ = function (sel, root) { return (root || document).querySelector(sel); };
+  const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function won(n) { return Number(n).toLocaleString('ko-KR') + '원'; }
+
+  function go(screen) {
+    state.screen = screen;
+    $$('.screen').forEach(function (el) { el.classList.remove('active'); });
+    const el = $('#screen-' + screen);
+    if (el) el.classList.add('active');
+    const cta = $('#sticky-cta');
+    if (cta) cta.hidden = (screen !== 'teaser');
+    window.scrollTo(0, 0);
+  }
+
+  /* ── 5-1. 대화형 입력 퍼널 ── */
+  function wooBubble(text, sub, isNew) {
+    const el = document.createElement('div');
+    el.className = 'msg msg-woo' + (isNew ? ' new' : '');
+    el.innerHTML = '<div class="avatar" aria-hidden="true">辛</div>' +
+      '<div class="bubble"><div class="b-name">서우진</div>' +
+      '<div class="b-text">' + esc(text) + '</div>' +
+      (sub ? '<div class="b-sub">' + esc(sub) + '</div>' : '') + '</div>';
+    return el;
+  }
+  function meBubble(text) {
+    const el = document.createElement('div');
+    el.className = 'msg msg-me';
+    el.innerHTML = '<div class="me-bubble">' + esc(text) + '</div>';
+    return el;
+  }
+
+  function orderCardEl() {
+    const a = state.answers;
+    const rows = [
+      ['이름', a.name],
+      ['생년월일', a.birthYear + '. ' + pad2(a.birthMonth) + '. ' + pad2(a.birthDay) + ' (양력)'],
+      ['생시', a.birthTimeKnown ? pad2(a.birthHour) + '시 ' + pad2(a.birthMinute || 0) + '분' : '생시 모름'],
+      ['연애', (LOVE_LABEL[a.loveStatus] || '') + (a.queerStandard ? ' · 퀴어 기준' : '')],
+      ['지금', JOB_LABEL[a.jobStatus] || '—'],
+      ['고민', a.worry || '건너뜀']
+    ];
+    const el = document.createElement('div');
+    el.className = 'msg msg-woo new';
+    el.innerHTML = '<div class="avatar" aria-hidden="true">辛</div>' +
+      '<div class="order-card" style="margin-left:0; flex:1">' +
+      '<div class="order-k">주문번호 · ORDER NO.</div>' +
+      '<div class="order-v"><strong id="order-big">' + esc(state.orderId) + '</strong>' +
+      '<button type="button" class="btn-mini" id="btn-copy-order-chat">복사</button></div>' +
+      '<ul class="order-list">' + rows.map(function (r) {
+        return '<li><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></li>';
+      }).join('') + '</ul></div>';
+    return el;
+  }
+
+  function renderChat() {
+    const log = $('#chat-log');
+    log.innerHTML = '';
+    const upto = Math.min(state.step, TOTAL);
+    for (let i = 0; i < upto; i++) {
+      const q = questionOf(STEPS[i].id);
+      log.appendChild(wooBubble(q.text, q.sub, false));
+      log.appendChild(meBubble(answerTextOf(STEPS[i].id)));
+    }
+    if (state.step < TOTAL) {
+      const q = questionOf(STEPS[state.step].id);
+      log.appendChild(wooBubble(q.text, q.sub, true));
+    } else {
+      const q = questionOf('confirm');
+      log.appendChild(wooBubble(q.text, q.sub, true));
+      log.appendChild(orderCardEl());
+      const copyBtn = $('#btn-copy-order-chat', log);
+      if (copyBtn) copyBtn.addEventListener('click', function () { copyOrderId(); });
+    }
+    requestAnimationFrame(function () { log.scrollTop = log.scrollHeight; });
+  }
+
+  function hideErr() {
+    const e = $('#field-err');
+    if (e) { e.hidden = true; e.textContent = ''; }
+  }
+  function showErr(msg) {
+    const e = $('#field-err');
+    if (e) { e.hidden = false; e.textContent = msg; }
+    if (navigator.vibrate) { try { navigator.vibrate(30); } catch (err) {} }
+  }
+
+  function renderDock() {
+    const dock = $('#dock');
+    const a = state.answers;
+
+    if (state.step >= TOTAL) {
+      dock.innerHTML = '<div class="dock-pad">' +
+        submitStatusHtml() +
+        '<button type="button" class="btn btn-primary btn-lg" id="btn-to-warning">내 사주 보러 가기 <span aria-hidden="true">→</span></button>' +
+        '<p class="field-note" style="text-align:center">다음 화면에서 잠깐, 읽기 전 경고 하나만 볼게.</p></div>';
+      const copyAppBtn = $('#btn-copy-application-funnel', dock);
+      if (copyAppBtn) copyAppBtn.addEventListener('click', copyApplication);
+      $('#btn-to-warning').addEventListener('click', function () { go('warning'); });
+      return;
+    }
+
+    const step = STEPS[state.step];
+
+    if (step.type === 'text') {
+      dock.innerHTML = '<div class="dock-pad">' +
+        '<div class="field-row">' +
+        '<input id="in-name" class="input" type="text" maxlength="12" placeholder="이름 (예: 지윤)" autocomplete="off" enterkeyhint="next" value="' + esc(a.name) + '" />' +
+        '<button type="button" class="btn btn-primary btn-inline" id="btn-next">다음</button></div>' +
+        '<p class="field-err" id="field-err" hidden></p></div>';
+      const inp = $('#in-name');
+      const submit = function () {
+        const v = inp.value.trim();
+        if (!v) { showErr('이름이 비었어. 불러줄 이름 하나만.'); inp.focus(); return; }
+        a.name = v; hideErr(); nextStep();
+      };
+      $('#btn-next').addEventListener('click', submit);
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+      inp.addEventListener('input', hideErr);
+      setTimeout(function () { inp.focus({ preventScroll: true }); }, 60);
+      return;
+    }
+
+    if (step.type === 'chips') {
+      dock.innerHTML = '<div class="dock-pad"><div class="chip-grid" id="chip-grid">' +
+        step.options.map(function (o) {
+          return '<button type="button" class="chip' + (a[step.key] === o[0] ? ' selected' : '') + '" data-val="' + o[0] + '">' + esc(o[1]) + '</button>';
+        }).join('') + '</div><p class="field-err" id="field-err" hidden></p></div>';
+      $('#chip-grid').addEventListener('click', function (e) {
+        const b = e.target.closest('.chip'); if (!b) return;
+        $$('.chip', this).forEach(function (c) { c.classList.toggle('selected', c === b); });
+        a[step.key] = b.dataset.val; hideErr();
+        if (step.auto) setTimeout(function () { nextStep(); }, 180);
+      });
+      return;
+    }
+
+    if (step.type === 'birth') {
+      let yOpts = '<option value="">년</option>';
+      for (let y = 2012; y >= 1935; y--) yOpts += '<option value="' + y + '">' + y + '년</option>';
+      let mOpts = '<option value="">월</option>';
+      for (let m = 1; m <= 12; m++) mOpts += '<option value="' + m + '">' + m + '월</option>';
+      let dOpts = '<option value="">일</option>';
+      for (let d = 1; d <= 31; d++) dOpts += '<option value="' + d + '">' + d + '일</option>';
+      dock.innerHTML = '<div class="dock-pad">' +
+        '<div class="tri-row">' +
+        '<select class="select" id="sel-y" aria-label="출생 연도">' + yOpts + '</select>' +
+        '<select class="select" id="sel-m" aria-label="출생 월">' + mOpts + '</select>' +
+        '<select class="select" id="sel-d" aria-label="출생 일">' + dOpts + '</select></div>' +
+        '<button type="button" class="btn btn-primary btn-lg" id="btn-next">다음</button>' +
+        '<p class="field-err" id="field-err" hidden></p></div>';
+      const sy = $('#sel-y'), sm = $('#sel-m'), sd = $('#sel-d');
+      if (a.birthYear) sy.value = String(a.birthYear);
+      if (a.birthMonth) sm.value = String(a.birthMonth);
+      if (a.birthDay) sd.value = String(a.birthDay);
+      [sy, sm, sd].forEach(function (s) { s.addEventListener('change', hideErr); });
+      $('#btn-next').addEventListener('click', function () {
+        const y = +sy.value, m = +sm.value, d = +sd.value;
+        if (!y || !m || !d) { showErr('생년월일 세 칸을 다 골라줘.'); return; }
+        const chk = new Date(Date.UTC(y, m - 1, d));
+        if (chk.getUTCFullYear() !== y || chk.getUTCMonth() !== m - 1 || chk.getUTCDate() !== d) {
+          showErr('그 날짜는 달력에 없어. 다시 한 번 봐줘.'); return;
+        }
+        a.birthYear = y; a.birthMonth = m; a.birthDay = d;
+        hideErr(); nextStep();
+      });
+      return;
+    }
+
+    if (step.type === 'time') {
+      let hOpts = '<option value="">시</option>';
+      for (let h = 0; h < 24; h++) hOpts += '<option value="' + h + '">' + pad2(h) + '시</option>';
+      let miOpts = '<option value="">분</option>';
+      for (let mi = 0; mi < 60; mi += 10) miOpts += '<option value="' + mi + '">' + pad2(mi) + '분</option>';
+      dock.innerHTML = '<div class="dock-pad">' +
+        '<div class="tri-row two">' +
+        '<select class="select" id="sel-h" aria-label="출생 시">' + hOpts + '</select>' +
+        '<select class="select" id="sel-mi" aria-label="출생 분">' + miOpts + '</select></div>' +
+        '<p class="field-note">밤 11시(23시) 이후면 다음 날 자시(子時)로 계산할게. 분은 몰라도 돼.</p>' +
+        '<button type="button" class="btn btn-primary btn-lg" id="btn-next">다음</button>' +
+        '<button type="button" class="btn btn-ghost btn-lg" id="btn-time-unknown">생시 모름 — 그냥 볼게</button>' +
+        '<p class="field-err" id="field-err" hidden></p></div>';
+      const sh = $('#sel-h'), smi = $('#sel-mi');
+      if (a.birthTimeKnown && a.birthHour !== null && a.birthHour !== '') sh.value = String(a.birthHour);
+      if (a.birthTimeKnown && a.birthMinute !== null && a.birthMinute !== '') smi.value = String(a.birthMinute);
+      [sh, smi].forEach(function (s) { s.addEventListener('change', hideErr); });
+      $('#btn-next').addEventListener('click', function () {
+        if (sh.value === '') { showErr('몇 시인지 골라줘. 모르면 아래 "생시 모름" 눌러도 돼.'); return; }
+        a.birthTimeKnown = true;
+        a.birthHour = +sh.value;
+        a.birthMinute = smi.value === '' ? 0 : +smi.value;
+        hideErr(); nextStep();
+      });
+      $('#btn-time-unknown').addEventListener('click', function () {
+        a.birthTimeKnown = false; a.birthHour = null; a.birthMinute = null;
+        hideErr(); nextStep();
+      });
+      return;
+    }
+
+    if (step.type === 'love') {
+      dock.innerHTML = '<div class="dock-pad">' +
+        '<div class="chip-grid" id="chip-grid">' +
+        Object.keys(LOVE_LABEL).map(function (k) {
+          return '<button type="button" class="chip' + (a.loveStatus === k ? ' selected' : '') + '" data-val="' + k + '">' + LOVE_LABEL[k] + '</button>';
+        }).join('') + '</div>' +
+        '<button type="button" class="toggle-row" id="toggle-queer" role="switch" aria-checked="' + (a.queerStandard ? 'true' : 'false') + '">' +
+        '<span class="tg-text"><strong>동성애·퀴어 연애 기준</strong><small id="tg-sub">해당되면 켜줘. 그 기준으로 인연 자리 볼게.</small></span>' +
+        '<span class="switch" aria-hidden="true"></span></button>' +
+        '<button type="button" class="btn btn-primary btn-lg" id="btn-next">좋아, 다음</button>' +
+        '<p class="field-err" id="field-err" hidden></p></div>';
+      const grid = $('#chip-grid');
+      const toggle = $('#toggle-queer');
+      const syncToggle = function () {
+        toggle.setAttribute('aria-checked', a.queerStandard ? 'true' : 'false');
+        $('#tg-sub').textContent = a.queerStandard ? '오케이. 그 기준으로 인연 자리 볼게.' : '해당되면 켜줘. 그 기준으로 인연 자리 볼게.';
+      };
+      syncToggle();
+      grid.addEventListener('click', function (e) {
+        const b = e.target.closest('.chip'); if (!b) return;
+        $$('.chip', this).forEach(function (c) { c.classList.toggle('selected', c === b); });
+        a.loveStatus = b.dataset.val; hideErr();
+      });
+      toggle.addEventListener('click', function () { a.queerStandard = !a.queerStandard; syncToggle(); });
+      $('#btn-next').addEventListener('click', function () {
+        if (!a.loveStatus) { showErr('연애 상태 하나만 골라줘. 연애 쪽을 제일 궁금해하잖아.'); return; }
+        hideErr(); nextStep();
+      });
+      return;
+    }
+
+    if (step.type === 'worry') {
+      dock.innerHTML = '<div class="dock-pad">' +
+        '<textarea id="in-worry" class="input textarea" rows="2" maxlength="80" placeholder="예) 연애 언제쯤 되냐 / 취업이 안 돼서…" enterkeyhint="done">' + esc(a.worry) + '</textarea>' +
+        '<div class="btn-row">' +
+        '<button type="button" class="btn btn-ghost" id="btn-skip-worry">건너뛰기</button>' +
+        '<button type="button" class="btn btn-primary" id="btn-next">다음</button></div>' +
+        '<p class="field-err" id="field-err" hidden></p></div>';
+      const ta = $('#in-worry');
+      ta.addEventListener('input', hideErr);
+      $('#btn-next').addEventListener('click', function () { a.worry = ta.value.trim(); hideErr(); nextStep(); });
+      $('#btn-skip-worry').addEventListener('click', function () { a.worry = ''; hideErr(); nextStep(); });
+      setTimeout(function () { ta.focus({ preventScroll: true }); }, 60);
+      return;
+    }
+
+    if (step.type === 'contact') {
+      dock.innerHTML = '<div class="dock-pad">' +
+        '<input id="in-contact" class="input" type="text" inputmode="email" maxlength="60" placeholder="이메일 또는 받을 번호" autocomplete="off" enterkeyhint="done" value="' + esc(a.contact) + '" />' +
+        '<p class="field-note">주문번호와 완성본 PDF를 받을 곳이야. 주문 내용은 주문관리 Google 시트에만 저장하고, 연락처는 리포트 발송에만 쓸게.</p>' +
+        '<button type="button" class="btn btn-primary btn-lg" id="btn-next">주문번호 받기</button>' +
+        '<p class="field-err" id="field-err" hidden></p></div>';
+      const inp = $('#in-contact');
+      const submit = function () {
+        const v = inp.value.trim();
+        if (!v) { showErr('받을 곳이 없으면 리포트를 못 보내. 이메일이나 번호 하나만 적어줘.'); inp.focus(); return; }
+        if (v.length < 4) { showErr('조금 더 정확히 적어줘. 이메일이나 번호로.'); inp.focus(); return; }
+        a.contact = v; hideErr(); finishFunnel();
+      };
+      $('#btn-next').addEventListener('click', submit);
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+      inp.addEventListener('input', hideErr);
+      setTimeout(function () { inp.focus({ preventScroll: true }); }, 60);
+      return;
+    }
+  }
+
+  function renderFunnel() {
+    const isConfirm = state.step >= TOTAL;
+    const pct = Math.round(((isConfirm ? TOTAL : state.step + 1) / TOTAL) * 100);
+    $('#progress-fill').style.width = pct + '%';
+    $('#progress-bar').setAttribute('aria-valuenow', String(pct));
+    $('#step-count').textContent = (isConfirm ? TOTAL : state.step + 1) + ' / ' + TOTAL;
+    renderChat();
+    renderDock();
+  }
+
+  function nextStep() {
+    state.step = Math.min(state.step + 1, TOTAL);
+    renderFunnel();
+  }
+
+  function makeOrderId() {
+    const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    let s = '';
+    if (window.crypto && window.crypto.getRandomValues) {
+      const buf = new Uint32Array(4);
+      window.crypto.getRandomValues(buf);
+      for (let i = 0; i < 4; i++) s += chars[buf[i] % chars.length];
+    } else {
+      for (let i = 0; i < 4; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return 'SJ-' + s;
+  }
+
+  /* ── 5-1b. v1.2 주문 자동 접수 (Google Sheets + Apps Script) · 실패 시 원클릭 복사 폴백 ── */
+  function currentPrice() {
+    return (state.timer && state.timer.expired) ? PAYMENT_CONFIG.regularPrice : PAYMENT_CONFIG.salePrice;
+  }
+  function dmHandle() { return PAYMENT_CONFIG.fallbackDmHandle || '@woojin.seo_'; }
+  function tendencyText(an) {
+    if (!an || !an.free) return '';
+    return an.free.fullName + ' · ' + an.free.image + ' · ' + an.free.keywords.join('/');
+  }
+  function buildOrderPayload() {
+    const a = state.answers;
+    const an = state.analysis;
+    if (!an) return null;
+    const loveTxt = (LOVE_LABEL[a.loveStatus] || '') + (a.queerStandard ? ' · 퀴어 기준' : '');
+    return {
+      orderId: an.orderId,
+      name: (a.name || '').trim(),
+      gender: GENDER_LABEL[a.gender] || a.gender || '',
+      birthDate: an.input.birthDate,
+      calendar: '양력',
+      birthTime: a.birthTimeKnown ? pad2(a.birthHour) + ':' + pad2(a.birthMinute || 0) : '생시 모름',
+      loveStatus: loveTxt,
+      tendency: tendencyText(an),
+      jobStatus: JOB_LABEL[a.jobStatus] || '',
+      worry: (a.worry || '').trim(),
+      contact: (a.contact || '').trim(),
+      amount: currentPrice(),
+      paymentStatus: '입금 대기',
+      deliveryStatus: '미발송',
+      memo: '웹 퍼널 v1.2 자동접수' + (DEMO_MODE ? ' [데모]' : ''),
+      client: 'woojin-saju-funnel/v1.2',
+      submittedAt: new Date().toISOString()
+    };
+  }
+  /* 원클릭 복사 폴백 텍스트 — 이름/생년월일/생시/고민/이메일/주문번호/금액 */
+  function buildOrderCopyText() {
+    const a = state.answers;
+    const an = state.analysis;
+    if (!an) return '';
+    const price = currentPrice();
+    const lines = [
+      '[서우진 사주 리포트 신청]',
+      '주문번호: ' + an.orderId,
+      '이름: ' + ((a.name || '').trim() || '—'),
+      '성별: ' + (GENDER_LABEL[a.gender] || a.gender || '—'),
+      '생년월일: ' + a.birthYear + '.' + pad2(a.birthMonth) + '.' + pad2(a.birthDay) + ' (양력)',
+      '생시: ' + (a.birthTimeKnown ? pad2(a.birthHour) + '시 ' + pad2(a.birthMinute || 0) + '분' : '생시 모름'),
+      '연애: ' + ((LOVE_LABEL[a.loveStatus] || '—') + (a.queerStandard ? ' · 퀴어 기준' : '')),
+      '지금: ' + (JOB_LABEL[a.jobStatus] || '—'),
+      '성향: ' + (tendencyText(an) || '—'),
+      '고민: ' + ((a.worry || '').trim() || '건너뜀'),
+      '연락처/이메일: ' + ((a.contact || '').trim() || '—'),
+      '결제금액: ' + won(price) + (state.timer && state.timer.expired ? ' (정가)' : ' (기간제 프로모션가)')
+    ];
+    return lines.join('\n');
+  }
+  function buildDepositorName() {
+    const nm = (state.answers && state.answers.name ? String(state.answers.name).trim() : '');
+    const oid = state.orderId || '';
+    if (!nm || !oid) return oid || nm;
+    return nm + ' ' + oid;
+  }
+  function copyApplication() {
+    const text = buildOrderCopyText();
+    if (!text) return;
+    copyText(text).then(function (ok) {
+      showToast(ok ? '신청 내용 전체를 복사했어' : '복사가 안 되면 길게 눌러서 복사해줘');
+    });
+  }
+  function copyDepositor() {
+    const text = buildDepositorName();
+    if (!text) return;
+    copyText(text).then(function (ok) {
+      showToast(ok ? '입금자명 「' + text + '」 복사했어' : '복사가 안 되면 길게 눌러서 복사해줘');
+    });
+  }
+
+  function submitStatusHtml() {
+    const sub = state.submission || { status: 'idle' };
+    const oid = state.orderId || 'SJ-XXXX';
+    const handle = dmHandle();
+    if (sub.status === 'submitted') {
+      return '<div class="submit-card is-ok" id="submit-card">' +
+        '<span class="sc-title" id="submit-status-title">✅ 주문 접수 완료 · ' + esc(oid) + '</span>' +
+        '<span class="sc-sub">주문 내용이 주문관리 Google 시트에 저장됐어. 이제 사주를 보여줄게.</span></div>';
+    }
+    if (sub.status === 'pending') {
+      return '<div class="submit-card is-pending" id="submit-card">' +
+        '<span class="sc-title" id="submit-status-title">⏳ 주문 접수 중…</span>' +
+        '<span class="sc-sub">주문 내용을 안전하게 보내는 중이야. 잠깐만 기다려줘.</span></div>';
+    }
+    if (sub.status === 'idle') return '';
+    let title = '⚠️ 자동 접수가 연결되지 않았거나 실패했어요 — 아래 [신청 내용 복사]로 DM 보내주세요';
+    let detail = 'DM ' + esc(handle) + '으로 아래 [신청 내용 복사] 내용을 그대로 보내면 접수돼.';
+    if (sub.status === 'demo') {
+      title = '⚠️ 데모 모드 — 실제 전송 안 함';
+      detail = '실제 계좌·카카오페이 링크도 숨겨 뒀어. 아래 [신청 내용 복사]로 신청 내용만 확인해 볼 수 있어.';
+    } else if (sub.status === 'failed' && sub.error === 'DUPLICATE_ORDER') {
+      title = '⚠️ 이미 접수된 주문번호예요 — 중복 저장은 막혔어';
+      detail = '접수 확인이 필요하면 DM(' + esc(handle) + ')으로 주문번호를 보내줘.';
+    } else if (sub.status === 'failed') {
+      detail = '이유: ' + esc(sub.error || 'NETWORK') + ' · DM ' + esc(handle) + '으로 아래 내용을 그대로 보내면 접수돼.';
+    } else if (sub.status === 'unconfigured') {
+      detail = '자동 접수 엔드포인트가 아직 연결되지 않았어. DM ' + esc(handle) + '으로 아래 내용을 그대로 보내면 접수돼.';
+    }
+    return '<div class="submit-card is-warn" id="submit-card" role="alert">' +
+      '<span class="sc-title" id="submit-status-title">' + title + '</span>' +
+      '<span class="sc-sub">' + detail + '</span>' +
+      '<div class="sc-actions"><button type="button" class="btn btn-primary" id="btn-copy-application-funnel">신청 내용 복사</button></div></div>';
+  }
+
+  function warnTextFor(status, error) {
+    const handle = dmHandle();
+    if (status === 'demo') return '⚠️ 데모 모드 — 실제로 전송하지 않았어요. 아래 [신청 내용 전체 복사]로 신청 내용만 확인해 볼 수 있어요.';
+    if (error === 'DUPLICATE_ORDER') return '⚠️ 이미 접수된 주문번호예요(중복 저장 차단) — 확인이 필요하면 아래 [신청 내용 전체 복사]로 DM(' + handle + ') 보내주세요';
+    if (error === 'TIMEOUT') return '⚠️ 자동 접수 전송이 시간 초과됐어요 — 아래 [신청 내용 전체 복사]로 DM(' + handle + ') 보내주세요';
+    if (status === 'failed' && error) return '⚠️ 자동 접수가 연결되지 않았거나 실패했어요(' + error + ') — 아래 [신청 내용 전체 복사]로 DM(' + handle + ') 보내주세요';
+    return '⚠️ 자동 접수가 연결되지 않았거나 실패했어요 — 아래 [신청 내용 전체 복사]로 DM(' + handle + ') 보내주세요';
+  }
+
+  function updateSheetSubmissionUI() {
+    const okEl = $('#sheet-submit-ok');
+    const warnEl = $('#sheet-submit-warn');
+    const sampleEl = $('#sheet-sample-note');
+    const noteEl = $('#sheet-note');
+    const isSample = !!(state.analysis && state.analysis.mode === 'sample');
+    const sub = state.submission || { status: 'idle' };
+    if (sampleEl) sampleEl.hidden = !isSample;
+    if (okEl) okEl.hidden = !(!isSample && sub.status === 'submitted');
+    if (warnEl) {
+      if (isSample || sub.status === 'submitted' || sub.status === 'pending' || sub.status === 'idle') {
+        warnEl.hidden = true;
+      } else {
+        warnEl.hidden = false;
+        warnEl.textContent = warnTextFor(sub.status, sub.error);
+      }
+    }
+    if (noteEl) {
+      noteEl.textContent = DEMO_MODE
+        ? '데모 모드예요 — 실제 계좌·카카오페이 링크는 숨겨져 있고, 어떤 내용도 외부로 전송되지 않아요.'
+        : '입금자명에 주문번호를 꼭 적어줘. 입금 확인 후 평일 18시 이후 순차 발송 · 최대 24시간 이내로 적어둔 연락처/이메일로 완성본을 보내줄게.';
+    }
+  }
+
+  function refreshSubmitUI() {
+    updateSheetSubmissionUI();
+    if (state.screen === 'funnel' && state.step >= TOTAL) renderDock();
+  }
+
+  function initialSubmissionState(orderId) {
+    if (DEMO_MODE) return { status: 'demo', orderId: orderId, error: 'demo', at: null, row: null };
+    if (!String(PAYMENT_CONFIG.orderEndpoint || '').trim()) return { status: 'unconfigured', orderId: orderId, error: 'unconfigured', at: null, row: null };
+    return { status: 'pending', orderId: orderId, error: null, at: null, row: null };
+  }
+
+  /* Apps Script Web App(/exec)으로 주문 JSON 전송 — CORS preflight를 피하려고 text/plain + JSON 문자열로 POST */
+  function sendOrder(orderId) {
+    const endpoint = String(PAYMENT_CONFIG.orderEndpoint || '').trim();
+    if (!endpoint || DEMO_MODE) return Promise.resolve(state.submission);
+    state.submission = { status: 'pending', orderId: orderId, error: null, at: null, row: null };
+    refreshSubmitUI();
+    const payload = buildOrderPayload();
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    let timedOut = false;
+    const timer = ctrl ? setTimeout(function () { timedOut = true; try { ctrl.abort(); } catch (e) {} }, PAYMENT_CONFIG.submitTimeoutMs || 12000) : null;
+    return fetch(endpoint, {
+      method: 'POST',
+      mode: 'cors',
+      redirect: 'follow',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (res) {
+      return res.text().then(function (t) { return { status: res.status, text: t }; });
+    }).then(function (r) {
+      let j = null;
+      try { j = JSON.parse(r.text); } catch (e) {}
+      if (j && j.ok === true) {
+        state.submission = { status: 'submitted', orderId: orderId, error: null, at: new Date().toISOString(), row: (typeof j.row === 'number' ? j.row : null) };
+        if (state.analysis) state.analysis.meta = { engine: 'google-sheets-apps-script', transmitted: true, submittedAt: state.submission.at, endpointConfigured: true, demo: false };
+        console.log('[woojin-saju] order submitted', { orderId: orderId, row: state.submission.row });
+        showToast('✅ 주문 접수 완료 · ' + orderId);
+      } else {
+        const code = (j && (j.error || j.code)) ? String(j.error || j.code) : ('HTTP_' + r.status);
+        state.submission = { status: 'failed', orderId: orderId, error: code, at: null, row: null };
+        if (state.analysis && state.analysis.meta) state.analysis.meta.transmitted = false;
+        console.warn('[woojin-saju] order submit rejected', code, j);
+        showToast('⚠️ 자동 접수 실패 — 신청 내용 복사를 확인해줘');
+      }
+    }).catch(function (err) {
+      const code = (timedOut || (err && err.name === 'AbortError')) ? 'TIMEOUT' : 'NETWORK';
+      state.submission = { status: 'failed', orderId: orderId, error: code, at: null, row: null };
+      if (state.analysis && state.analysis.meta) state.analysis.meta.transmitted = false;
+      console.warn('[woojin-saju] order submit error', code, err);
+      showToast(code === 'TIMEOUT' ? '⚠️ 접수 시간 초과 — 신청 내용 복사를 확인해줘' : '⚠️ 접수 전송 실패 — 신청 내용 복사를 확인해줘');
+    }).then(function () {
+      if (timer) clearTimeout(timer);
+      refreshSubmitUI();
+      return state.submission;
+    });
+  }
+
+  function finishFunnel() {
+    state.orderId = makeOrderId();
+    state.mode = 'self';
+    state.analysis = buildAnalysis(state.answers, state.orderId, 'self');
+    state.step = TOTAL;
+    state.submission = initialSubmissionState(state.orderId);
+    console.log('[woojin-saju] analysis', state.analysis);
+    renderFunnel();
+    if (state.submission.status === 'pending') sendOrder(state.orderId);
+  }
+
+  /* ── 5-2. 티저 + 블러 페이월 ── */
+  function renderTeaser() {
+    const an = state.analysis;
+    const isSample = an.mode === 'sample';
+    const inp = an.input;
+    const metaDate = inp.birthYear + '. ' + pad2(inp.birthMonth) + '. ' + pad2(inp.birthDay);
+    const timeTxt = inp.birthTimeKnown ? pad2(inp.birthHour) + '시 ' + pad2(inp.birthMinute || 0) + '분' : '생시 모름';
+    const metaLine = metaDate + ' (양력) · ' + timeTxt + ' · ' + an.chart.dayPillar.hanjaLabel + '日柱' +
+      (inp.queerStandard ? ' · 연애 기준: 퀴어·동성 포함' : '');
+    const title = isSample ? '고죠 사토루 사주' : esc(inp.name) + '님의 사주';
+
+    const lockHtml = an.locked.map(function (l) {
+      return '<button type="button" class="lock-card" data-lock="' + l.id + '" aria-label="' + esc(l.tag) + ' — 잠긴 항목">' +
+        '<div class="lock-top"><span class="lock-tag">' + l.icon + ' ' + esc(l.tag) + '</span><span class="lock-badge">🔒 잠김</span></div>' +
+        '<div class="lock-lines" aria-hidden="true">' +
+        '<div class="lock-line blurred">' + esc(l.preview) + '</div>' +
+        '<div class="lock-detail blurred">' + esc(l.detail) + '</div></div>' +
+        '<div class="lock-hint">아래에서 신청하면 열려</div></button>';
+    }).join('');
+
+    const tocHtml = an.chapters.map(function (c) {
+      return '<li class="' + (c.locked ? '' : 'open') + '">' +
+        '<span class="toc-no">' + c.no + '</span>' +
+        '<div class="toc-mid"><b>' + esc(c.title) + '</b>' + (c.note ? '<small>' + esc(c.note) + '</small>' : '') + '</div>' +
+        '<span class="toc-state">' + (c.locked ? '🔒' : '열림') + '</span></li>';
+    }).join('');
+
+    const kwHtml = an.free.keywords.map(function (k) { return '<span class="kw">' + esc(k) + '</span>'; }).join('');
+
+    $('#teaser-body').innerHTML =
+      '<header class="report-head">' +
+        '<div class="report-kicker"><span>사주 리포트</span><span>NO. ' + esc(an.orderId) + '</span></div>' +
+        '<h2 class="report-name">' + title + '</h2>' +
+        '<p class="report-meta">' + esc(metaLine) + '</p>' +
+        (isSample ? '<span class="report-badge">샘플 모드 · 고죠 사토루 (1989. 12. 07)</span>' : '') +
+      '</header>' +
+
+      '<div class="card daymaster">' +
+        '<div class="seal seal-md" aria-hidden="true">' + esc(an.free.hanja) + '</div>' +
+        '<p class="dm-label">일간 · ' + esc(an.free.fullName) + ' · ' + esc(an.free.image) + '</p>' +
+        '<p class="dm-headline">' + esc(an.free.headline) + '</p>' +
+        '<div class="kw-row">' + kwHtml + '</div>' +
+      '</div>' +
+
+      '<div class="card free-card">' +
+        '<div class="card-tag">무료 공개 · 기본 성향</div>' +
+        '<p class="free-text">' + esc(an.free.paragraph) + '</p>' +
+      '</div>' +
+
+      '<div class="lock-section">' +
+        '<div class="lock-title"><span aria-hidden="true">🔒</span> 여기부터는 잠겨 있어</div>' +
+        '<p class="lock-sub">네 이름과 생년월일로 이미 계산해 뒀어. 신청하면 그대로 열려.</p>' +
+        '<div class="lock-list">' + lockHtml + '</div>' +
+      '</div>' +
+
+      '<div class="card toc">' +
+        '<div class="card-tag">리포트 목차 미리보기</div>' +
+        '<ul>' + tocHtml + '</ul>' +
+      '</div>' +
+
+      '<div class="card price-card" id="price-card">' +
+        '<div class="price-head"><span class="card-tag" style="margin:0">1단계 신청 · 송금/계좌이체</span>' +
+        (PAYMENT_CONFIG.promoBadge ? '<span class="promo-badge" id="promo-badge">' + esc(PAYMENT_CONFIG.promoLabel) + '</span>' : '') + '</div>' +
+        '<div class="price-row"><s id="price-regular">' + won(PAYMENT_CONFIG.regularPrice) + '</s><span class="arrow">→</span>' +
+        '<strong id="price-now">' + won(PAYMENT_CONFIG.salePrice) + '</strong><span class="price-off" id="price-off">' + discountPercent() + '% 할인</span></div>' +
+        '<p class="price-save" id="price-save"></p>' +
+        '<p class="price-desc">PDF 리포트 5쪽 분량 + 2027~2031 연도별 흐름 · 연애운 · 금전운 · 학업·진로운</p>' +
+        '<div class="order-row"><span>주문번호</span><strong id="order-code">' + esc(an.orderId) + '</strong>' +
+        '<button type="button" class="btn-mini" id="btn-copy-order">복사</button></div>' +
+        '<button type="button" class="btn btn-primary btn-pay" id="btn-pay-main">' +
+        '<span class="pay-main">카카오페이 송금/계좌이체 신청</span>' +
+        '<span class="pay-sub">주문번호: <b id="pay-order">' + esc(an.orderId) + '</b> 복사</span></button>' +
+        '<p class="pay-next">' + esc(PAYMENT_CONFIG.nextStages) + '</p>' +
+      '</div>' +
+      '<p class="demo-note">' + (DEMO_MODE
+        ? '※ 데모 모드 — 실제 계좌·카카오페이 정보는 숨겨져 있고, 주문 내용은 외부로 전송되지 않아요.'
+        : '※ 1단계 입금 확인 방식 — ' +
+          (PAYMENT_CONFIG.kakaopayLink ? '카카오페이 송금(받는 분 ' + esc(PAYMENT_CONFIG.kakaopayReceiver) + ')' : '') +
+          (PAYMENT_CONFIG.bankAccount ? (PAYMENT_CONFIG.kakaopayLink ? ' 또는 ' : '') + '계좌이체(' + esc(PAYMENT_CONFIG.bankName) + ' ' + esc(PAYMENT_CONFIG.bankAccount) + (PAYMENT_CONFIG.accountHolder ? ' · 예금주 ' + esc(PAYMENT_CONFIG.accountHolder) : '') + ')' : '') +
+          '로 보내고, 입금자명에 주문번호를 적어줘. ' + esc(PAYMENT_CONFIG.fulfillment) + '로 적어둔 연락처/이메일로 완성본 PDF를 보내줘.') + '</p>';
+
+    // 주문번호 텍스트 반영
+    $$('#teaser-body .order-row strong').forEach(function (el) { el.textContent = an.orderId; });
+    const ctaBtn = $('#btn-pay-sticky');
+    ctaBtn.querySelector('small b').textContent = an.orderId;
+    const ctaPrice = $('.cta-price');
+    ctaPrice.querySelector('s').textContent = won(PAYMENT_CONFIG.regularPrice);
+    ctaPrice.querySelector('strong').textContent = won(PAYMENT_CONFIG.salePrice);
+    $('#sheet-order').textContent = an.orderId;
+
+    // 이벤트 연결
+    $('#btn-copy-order').addEventListener('click', copyOrderId);
+    $('#btn-pay-main').addEventListener('click', onPayClick);
+    $('#btn-pay-sticky').addEventListener('click', onPayClick);
+    $$('#teaser-body .lock-card').forEach(function (c) {
+      c.addEventListener('click', function () {
+        const pc = $('#price-card');
+        if (pc) pc.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        showToast('그 부분은 신청하면 열려');
+      });
+    });
+
+    applyPricing();
+  }
+
+  function discountAmount() { return PAYMENT_CONFIG.regularPrice - PAYMENT_CONFIG.salePrice; }
+  function discountPercent() { return Math.round((1 - PAYMENT_CONFIG.salePrice / PAYMENT_CONFIG.regularPrice) * 100); }
+
+  function applyPricing() {
+    const expired = state.timer.expired;
+    const price = expired ? PAYMENT_CONFIG.regularPrice : PAYMENT_CONFIG.salePrice;
+    const nowEl = $('#price-now');
+    if (nowEl) nowEl.textContent = won(price);
+    const regEl = $('#price-regular');
+    if (regEl) regEl.style.display = expired ? 'none' : '';
+    const arrowEl = $('#price-card .price-row .arrow');
+    if (arrowEl) arrowEl.style.display = expired ? 'none' : '';
+    const badgeEl = $('#promo-badge');
+    if (badgeEl) badgeEl.hidden = expired;
+    const offEl = $('#price-off');
+    if (offEl) offEl.textContent = expired ? '할인 종료' : discountPercent() + '% 할인';
+    const saveEl = $('#price-save');
+    if (saveEl) {
+      saveEl.className = 'price-save' + (expired ? ' expired' : '');
+      saveEl.innerHTML = expired
+        ? '프로모션이 끝나 지금은 정가 ' + won(PAYMENT_CONFIG.regularPrice) + '으로 신청돼요.'
+        : '정가 ' + won(PAYMENT_CONFIG.regularPrice) + '에서 <b>' + won(discountAmount()) + ' 할인</b> · 약 ' + discountPercent() + '%';
+    }
+    const ctaBox = $('.cta-price');
+    if (ctaBox) {
+      ctaBox.querySelector('strong').textContent = won(price);
+      ctaBox.querySelector('span').textContent = expired ? '정가' : '지금만';
+      ctaBox.querySelector('s').style.display = expired ? 'none' : '';
+    }
+    const tb = $('#tb-mid');
+    if (tb) tb.innerHTML = expired
+      ? '정가 <b>' + won(PAYMENT_CONFIG.regularPrice) + '</b>'
+      : '<s>' + won(PAYMENT_CONFIG.regularPrice) + '</s> → <b>' + won(PAYMENT_CONFIG.salePrice) + '</b>';
+    const note = $('#tb-note');
+    if (note) note.textContent = expired ? '프로모션 종료' : '프로모션 마감까지';
+    const s1 = $('#sheet-price');
+    if (s1) s1.textContent = won(price);
+    const s2 = $('#sheet-price-kp');
+    if (s2) s2.textContent = won(price);
+    /* 이탈 방지 모달 — 할인 금액·문구 자동 연동 */
+    const titleEl = $('#exit-title');
+    if (titleEl) titleEl.innerHTML = expired
+      ? '할인 시간이 끝났어요'
+      : '할인 혜택 ' + won(discountAmount()) + ' 두고<br>나가시겠어요?';
+    const exitSub = $('#exit-sub');
+    const exitSubExp = $('#exit-sub-expired');
+    if (exitSub) exitSub.hidden = expired;
+    if (exitSubExp) exitSubExp.hidden = !expired;
+    const er = $('#exit-regular'); if (er) er.textContent = won(PAYMENT_CONFIG.regularPrice);
+    const es = $('#exit-sale'); if (es) es.textContent = won(price);
+    const er2 = $('#exit-regular-2'); if (er2) er2.textContent = won(PAYMENT_CONFIG.regularPrice);
+  }
+
+  /* ── 5-3. 타이머 ── */
+  let tickHandle = null;
+  function ensureTimer() {
+    const now = Date.now();
+    let dl = Number(sessionStorage.getItem(TIMER_KEY) || '0');
+    if (!dl || dl < now + 1000) {
+      dl = now + PAYMENT_CONFIG.discountMinutes * 60 * 1000;
+      try { sessionStorage.setItem(TIMER_KEY, String(dl)); } catch (e) {}
+    }
+    state.timer.deadline = dl;
+    state.timer.expired = false;
+  }
+  function resetTimer() {
+    try { sessionStorage.removeItem(TIMER_KEY); } catch (e) {}
+    state.timer.deadline = null; state.timer.expired = false;
+  }
+  function tick() {
+    if (!state.timer.deadline) return;
+    const ms = state.timer.deadline - Date.now();
+    const expired = ms <= 0;
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const txt = (expired ? '00:00' : pad2(Math.floor(totalSec / 60)) + ':' + pad2(totalSec % 60));
+    const t = $('#timer-text'); if (t) t.textContent = txt;
+    const ex = $('#exit-time'); if (ex) ex.textContent = expired ? '00:00' : txt;
+    if (expired !== state.timer.expired) {
+      state.timer.expired = expired;
+      applyPricing();
+    }
+  }
+  function startTicking() {
+    if (tickHandle) clearInterval(tickHandle);
+    tick();
+    tickHandle = setInterval(tick, 500);
+  }
+
+  /* ── 5-4. 공통 UI: 토스트 · 모달 · 시트 · 복사 ── */
+  let toastHandle = null;
+  function showToast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    if (toastHandle) clearTimeout(toastHandle);
+    toastHandle = setTimeout(function () { el.classList.remove('show'); }, 1900);
+  }
+
+  function copyText(text) {
+    return new Promise(function (resolve) {
+      let done = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { resolve(true); }, function () { fallback(); });
+          return;
+        }
+      } catch (e) {}
+      fallback();
+      function fallback() {
+        if (done) return; done = true;
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text; ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed'; ta.style.top = '-1000px'; ta.style.opacity = '0';
+          document.body.appendChild(ta); ta.select();
+          const ok = document.execCommand('copy');
+          ta.remove(); resolve(!!ok);
+        } catch (e) { resolve(false); }
+      }
+    });
+  }
+
+  function copyOrderId() {
+    if (!state.orderId) return;
+    copyText(state.orderId).then(function (ok) {
+      showToast(ok ? '주문번호 ' + state.orderId + ' 복사했어' : '복사가 안 되면 길게 눌러서 복사해줘');
+    });
+  }
+
+  function openExit() {
+    const m = $('#modal-exit');
+    m.hidden = false;
+    tick();
+  }
+  function closeExit() { $('#modal-exit').hidden = true; }
+
+  function openSheet() {
+    const wrap = $('#sheet-pay');
+    $('#json-out').hidden = true;
+    const oid = state.orderId || 'SJ-XXXX';
+    $('#sheet-order').textContent = oid;
+    const nm = (state.answers && state.answers.name ? String(state.answers.name).trim() : '') || '홍길동';
+    const eg = $('#sheet-order-eg');
+    if (eg) eg.textContent = nm + ' ' + oid;
+    const dep = $('#btn-copy-depositor-sheet');
+    if (dep) dep.textContent = '입금자명 복사 (' + nm + ' ' + oid + ')';
+    updateSheetSubmissionUI();
+    wrap.hidden = false;
+  }
+  function closeSheet() { $('#sheet-pay').hidden = true; }
+
+  /* PAYMENT_CONFIG의 1단계 결제 값을 시트에 반영 (값이 비면 해당 줄은 숨김) */
+  function applyPaymentInfo() {
+    /* ?demo=1 이면 실제 계좌·카카오페이 링크를 DOM에서도 비움 (숨김 + href 제거) */
+    const hasKp = !DEMO_MODE && !!PAYMENT_CONFIG.kakaopayLink;
+    const hasBank = !DEMO_MODE && !!(PAYMENT_CONFIG.bankName && PAYMENT_CONFIG.bankAccount);
+    const kp = $('#link-kakaopay');
+    if (kp) {
+      if (hasKp) { kp.href = PAYMENT_CONFIG.kakaopayLink; kp.hidden = false; }
+      else { kp.removeAttribute('href'); kp.hidden = true; }
+    }
+    const kpr = $('#kakaopay-receiver'); if (kpr) kpr.textContent = hasKp ? (PAYMENT_CONFIG.kakaopayReceiver || '') : '';
+    const bn = $('#bank-name'); if (bn) bn.textContent = hasBank ? (PAYMENT_CONFIG.bankName || '') : '';
+    const ba = $('#bank-account'); if (ba) ba.textContent = hasBank ? (PAYMENT_CONFIG.bankAccount || '') : '';
+    const bh = $('#bank-holder'); if (bh) bh.textContent = hasBank ? (PAYMENT_CONFIG.accountHolder || '') : '';
+    const bankLine = bn ? bn.closest('.bank-line') : null;
+    if (bankLine) bankLine.hidden = !hasBank;
+    const holderLine = bh ? bh.closest('.bank-line') : null;
+    if (holderLine) holderLine.hidden = !(hasBank && PAYMENT_CONFIG.accountHolder);
+    const btnCopy = $('#btn-copy-account');
+    if (btnCopy) btnCopy.hidden = !hasBank;
+    const bankBox = $('.bank-box');
+    if (bankBox) bankBox.hidden = !hasBank;
+    const sheetSteps = $$('#sheet-pay .steps li');
+    const payMethods = $('.pay-methods');
+    if (payMethods) payMethods.hidden = !(hasKp || hasBank);
+  }
+
+  function copyAccount() {
+    const acc = (PAYMENT_CONFIG.bankAccount || '').replace(/[^0-9]/g, '');
+    if (!acc) return;
+    copyText(acc).then(function (ok) {
+      showToast(ok ? '계좌번호 ' + acc + ' 복사했어' : '복사가 안 되면 길게 눌러서 복사해줘');
+    });
+  }
+
+  function onPayClick() {
+    copyOrderId();
+    openSheet();
+    console.log('[woojin-saju] pay click (stage 1 · deposit check)', { orderId: state.orderId, stage: PAYMENT_CONFIG.stage, price: state.timer.expired ? PAYMENT_CONFIG.regularPrice : PAYMENT_CONFIG.salePrice });
+  }
+
+  /* ── 5-5. 이탈 방지 (뒤로가기/닫기) ── */
+  function requestExit() {
+    if (state.screen !== 'teaser') return;
+    openExit();
+  }
+
+  /* ── 5-6. 시작/리셋/샘플 ── */
+  function resetFunnel() {
+    state.step = 0;
+    state.answers = blankAnswers();
+    state.orderId = null;
+    state.mode = 'self';
+    state.analysis = null;
+    state.submission = { status: 'idle', orderId: null, error: null, at: null, row: null };
+    resetTimer();
+  }
+
+  function enterTeaser() {
+    ensureTimer();
+    state.timer.expired = false;
+    renderTeaser();
+    tick();
+    startTicking();
+    go('teaser');
+    try { history.pushState({ woojin: 'teaser' }, ''); state.pushed = true; } catch (e) {}
+  }
+
+  function startSelf() {
+    if (state.step > 0 && state.step < TOTAL && state.answers.name) {
+      go('funnel'); renderFunnel(); return;
+    }
+    resetFunnel();
+    go('funnel');
+    renderFunnel();
+  }
+
+  function startSample() {
+    state.answers = Object.assign(blankAnswers(), SAMPLE_ANSWERS);
+    state.orderId = SAMPLE_ORDER_ID;
+    state.mode = 'sample';
+    state.step = TOTAL;
+    state.analysis = buildAnalysis(state.answers, state.orderId, 'sample');
+    state.submission = { status: 'idle', orderId: state.orderId, error: null, at: null, row: null };
+    console.log('[woojin-saju] sample analysis', state.analysis);
+    enterTeaser();
+  }
+
+  /* =====================================================================
+   * 6) EVENTS / INIT
+   * ===================================================================== */
+  function bind() {
+    $('#btn-start').addEventListener('click', startSelf);
+    $('#btn-sample').addEventListener('click', startSample);
+
+    $('#btn-funnel-back').addEventListener('click', function () {
+      if (state.step > 0) {
+        state.step = Math.min(state.step, TOTAL) - 1;
+        if (state.step >= TOTAL) state.step = TOTAL - 1;
+        renderFunnel();
+      } else {
+        go('landing');
+      }
+    });
+
+    $('#btn-continue').addEventListener('click', enterTeaser);
+    $('#btn-warn-stop').addEventListener('click', function () { resetFunnel(); go('landing'); });
+
+    $('#btn-close-teaser').addEventListener('click', requestExit);
+    $('#btn-exit-stay').addEventListener('click', closeExit);
+    $('#btn-exit-leave').addEventListener('click', function () {
+      closeExit();
+      resetFunnel();
+      go('landing');
+      // teaser 진입 때 쌓은 히스토리 한 칸을 정리 (popstate가 landing에서 돌아도 모달 없음)
+      if (state.pushed) { state.pushed = false; try { history.back(); } catch (e) {} }
+    });
+
+    $$('[data-close-sheet]').forEach(function (el) { el.addEventListener('click', closeSheet); });
+    $('#btn-copy-order2').addEventListener('click', copyOrderId);
+    $('#btn-copy-account').addEventListener('click', copyAccount);
+    $('#btn-copy-application-sheet').addEventListener('click', copyApplication);
+    $('#btn-copy-depositor-sheet').addEventListener('click', copyDepositor);
+    applyPaymentInfo();
+    /* ?demo=1 : 상단 [데모 모드] 배지 표시 */
+    if (DEMO_MODE) {
+      document.body.classList.add('is-demo');
+      const badge = $('#demo-badge');
+      if (badge) badge.hidden = false;
+      document.title = '[데모 모드] ' + document.title;
+    }
+    $('#btn-sheet-json').addEventListener('click', function () {
+      if (!state.analysis) return;
+      const payload = buildReportPayload(state.analysis);
+      const out = $('#json-out');
+      out.textContent = JSON.stringify(payload, null, 2);
+      out.hidden = false;
+      console.log('[woojin-saju] report payload', payload);
+      out.scrollIntoView({ block: 'nearest' });
+    });
+
+    window.addEventListener('popstate', function () {
+      if (state.screen === 'teaser') {
+        try { history.pushState({ woojin: 'teaser' }, ''); } catch (e) {}
+        requestExit();
+      }
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        if (!$('#sheet-pay').hidden) { closeSheet(); return; }
+        if (!$('#modal-exit').hidden) closeExit();
+      }
+    });
+  }
+
+  /* 콘솔/외부 테스트용 최소 노출 (v1.2: 주문 자동 접수 상태 포함) */
+  window.WoojinFunnel = {
+    PAYMENT_CONFIG: PAYMENT_CONFIG,
+    DEMO_MODE: DEMO_MODE,
+    STEMS: STEMS,
+    computeChart: computeChart,
+    buildAnalysis: buildAnalysis,
+    buildReportPayload: buildReportPayload,
+    buildOrderPayload: buildOrderPayload,
+    buildOrderCopyText: buildOrderCopyText,
+    sendOrder: sendOrder,
+    dayPillarIndex: dayPillarIndex,
+    getState: function () { return state; },
+    getAnalysis: function () { return state.analysis; },
+    getSubmission: function () { return state.submission; }
+  };
+
+  bind();
+})();
+</script>
+</body>
+</html>
